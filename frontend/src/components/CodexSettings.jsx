@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { useT } from '../utils/i18n';
 
@@ -65,6 +65,24 @@ export default function CodexSettings() {
     return () => controller.abort();
   }, [preferencesRevision, t]);
 
+  const query = new URLSearchParams(isOllama
+    ? { provider, ollama_url: checkedOllamaUrl || '' }
+    : { provider }).toString();
+  const loadModels = useCallback(async signal => {
+    setModelsLoading(true);
+    setModelsError('');
+    try {
+      const result = await request(`/models?${query}`, { signal, cache: 'no-store' }, t('aiDeck.errModels'));
+      if (signal.aborted) return;
+      setModels(result.models);
+      if (!result.models.length) setModelsError(t('aiDeck.emptyModels'));
+    } catch (err) {
+      if (!signal.aborted) setModelsError(err.message);
+    } finally {
+      if (!signal.aborted) setModelsLoading(false);
+    }
+  }, [query, t]);
+
   useEffect(() => {
     if (!provider || (provider === 'ollama' && typeof checkedOllamaUrl !== 'string')) return;
     const controller = new AbortController();
@@ -77,8 +95,6 @@ export default function CodexSettings() {
     setModels([]);
     setModelsError('');
     setModelsLoading(false);
-    const query = new URLSearchParams({ provider });
-    if (provider === 'ollama') query.set('ollama_url', checkedOllamaUrl);
     const load = async () => {
       let data;
       try {
@@ -92,21 +108,11 @@ export default function CodexSettings() {
         if (!signal.aborted) setAccountLoading(false);
       }
       if ((!data?.connected && provider !== 'ollama') || signal.aborted) return;
-      setModelsLoading(true);
-      try {
-        const result = await request(`/models?${query}`, { signal }, t('aiDeck.errModels'));
-        if (signal.aborted) return;
-        if (!result.models.length) throw new Error(t('aiDeck.emptyModels'));
-        setModels(result.models);
-      } catch (err) {
-        if (!signal.aborted) setModelsError(err.message);
-      } finally {
-        if (!signal.aborted) setModelsLoading(false);
-      }
+      await loadModels(signal);
     };
     load();
     return () => controller.abort();
-  }, [provider, checkedOllamaUrl, connectionRevision, t]);
+  }, [provider, checkedOllamaUrl, connectionRevision, query, loadModels, t]);
 
   useEffect(() => {
     if (!login || provider !== 'chatgpt') return;
@@ -326,6 +332,9 @@ export default function CodexSettings() {
       {preferencesError && <p role="alert" style={{ color: 'var(--text-negative)' }}>{preferencesError} <button type="button" className="btn btn-secondary" onClick={() => setPreferencesRevision(value => value + 1)}>{t('aiDeck.retry')}</button></p>}
       {account?.connected && preferences && (
         <form onSubmit={save}>
+          <button type="button" className="btn btn-secondary" disabled={accountBusy || accountLoading || modelsLoading || saving} onClick={() => loadModels(providerSession.current.signal)}>
+            {t('codexSettings.updateModels')}
+          </button>
           <fieldset disabled={accountBusy || saving || modelsLoading || !models.length} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div style={{ ...rowStyle, alignItems: 'start' }}>
               <div className="form-group" style={{ flex: '1 1 180px', minWidth: 0 }}>

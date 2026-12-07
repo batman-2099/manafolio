@@ -462,6 +462,7 @@
   "codexSettings.provider": "AI provider",
   "codexSettings.chooseModel": "Choose an installed model",
   "codexSettings.checkConnection": "Check connection",
+  "codexSettings.updateModels": "Update Available Models",
   "codexSettings.ollamaUnavailable": "The Ollama server is not reachable. Check the address and make sure the server is running, then retry.",
   "codexSettings.ollamaHint": "Connect to an Ollama server with an installed model. No ChatGPT account is needed.",
   "codexSettings.ollamaUrl": "Ollama server address",

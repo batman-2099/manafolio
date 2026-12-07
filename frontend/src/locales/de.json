@@ -270,6 +270,7 @@
   "codexSettings.provider": "KI-Anbieter",
   "codexSettings.chooseModel": "Installiertes Modell auswählen",
   "codexSettings.checkConnection": "Verbindung prüfen",
+  "codexSettings.updateModels": "Verfügbare Modelle aktualisieren",
   "codexSettings.ollamaUnavailable": "Der Ollama-Server ist nicht erreichbar. Prüfe die Adresse und ob der Server läuft, und versuche es erneut.",
   "codexSettings.ollamaHint": "Verbinde einen Ollama-Server mit einem installierten Modell. Ein ChatGPT-Konto ist nicht nötig.",
   "codexSettings.ollamaUrl": "Ollama-Serveradresse",
