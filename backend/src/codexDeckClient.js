@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 const childProcess = require('child_process');
 
-const VERSION = '0.155.1';
+const VERSION = '0.174.0';
 const RPC_TIMEOUT = 30_000;
 const TURN_TIMEOUT = 180_000;
 const LOGIN_TIMEOUT = 15 * 60_000;
@@ -15,7 +15,7 @@ const sessions = new Map();
 const operations = new Map();
 const disposedUsers = new Set();
 
-// Security-sensitive: reviewed against rust-v0.155.1, not the moving CLI defaults.
+// Security-sensitive: keep the runtime version pinned rather than relying on CLI defaults.
 // thread/start + turn/start environments:[] removes shell/apply_patch/view_image
 // in core/src/tools/spec_plan.rs. Read-only sandbox alone does NOT prevent reads.
 // Code Mode can be selected by model metadata: its V8 runtime rejects imports and
@@ -25,7 +25,8 @@ const DISABLED_FEATURES = [
   'apps', 'plugins', 'browser_use', 'browser_use_external', 'computer_use',
   'standalone_web_search', 'image_generation', 'multi_agent', 'multi_agent_v2',
   'memory_tool', 'memories', 'hooks', 'codex_hooks', 'plugin_hooks', 'js_repl',
-  'code_mode', 'code_mode_only', 'code_mode_prewarm', 'remote_control',
+  'code_mode', 'code_mode_host', 'code_mode_only', 'code_mode_prewarm', 'remote_control',
+  'in_app_browser', 'in_app_local_automation', 'unified_exec', 'auth_elicitation',
   'skill_search', 'skill_mcp_dependency_install', 'skill_env_var_dependency_prompt',
   'tool_suggest', 'request_permissions_tool', 'deferred_executor', 'token_budget',
   'sleep_tool', 'goals',
@@ -464,7 +465,7 @@ async function disposeUser(userId) {
   await fs.rm(userHome(key), { recursive: true, force: true });
 }
 
-// rust-v0.155.1 ModelListResponse uses data/nextCursor; Model.model is the
+// ModelListResponse uses data/nextCursor; Model.model is the
 // inference identifier, which need not match the picker entry's Model.id.
 async function listModels(session, requireImages = false) {
   const models = [];
@@ -483,7 +484,7 @@ async function listModels(session, requireImages = false) {
           model.supportedReasoningEfforts.some(option => typeof option?.reasoningEffort !== 'string')) {
         throw failure(502, 'The AI service returned an invalid model list.');
       }
-      // rust-v0.155.1 defaults omitted inputModalities to text + image.
+      // Older responses default omitted inputModalities to text + image.
       if (requireImages && !(model.inputModalities ?? ['text', 'image']).includes('image')) continue;
       models.push({
         id: model.model, name: model.displayName, isDefault: model.isDefault,
