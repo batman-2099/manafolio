@@ -90,6 +90,7 @@ export async function runDeckCardMoveRegressions() {
   };
   const renderAi = async source => {
     await act(async () => { root.render(<I18nProvider><AiDeckBuilder key={++renderKey} sourceDeck={source} onClose={() => {}} onSaved={() => { savedAi++; }} onPreview={() => {}} onOpenAiSettings={() => {}} /></I18nProvider>); });
+    assert([...host.querySelectorAll('[role="status"]')].some(node => node.textContent.includes(en['aiDeck.lowLands'])), 'a landless pool warns before generating without blocking the request');
     await act(async () => host.querySelector('#ai-conversation-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   };
   try {

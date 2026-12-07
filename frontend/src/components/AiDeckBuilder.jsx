@@ -199,9 +199,12 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
   const containerOptions = useMemo(() => locations.map(location => ({
     value: location.id, label: location.name,
   })).sort((a, b) => a.label.localeCompare(b.label, locale)), [locations, locale]);
+  function isLand(card) {
+    return card.subtypes?.includes('Land') || /\bLand\b/.test((card.type_line || '').split(' — ')[0]);
+  }
   const filteredInventory = useMemo(() => inventory.flatMap(card => {
     if (themeColors && (!card.color_identity_known || !card.color_identity.every(color => themeColors.includes(color)))) return [];
-    const landSetOverride = useAllAvailableLands && ((card.subtypes || []).includes('Land') || /\bLand\b/.test((card.type_line || '').split(' — ')[0]));
+    const landSetOverride = useAllAvailableLands && isLand(card);
     const matchesFilters = (landSetOverride || (!excludedSets.includes(card.set_id) && (sets.length === 0 || sets.includes(card.set_id))))
       && (colors.length === 0 || colors.some(color => color === 'Colorless'
         ? card.color_identity_known && card.color_identity.length === 0
@@ -212,7 +215,9 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
   const cardById = useMemo(() => new Map(filteredInventory.map(card => [String(card.id), card])), [filteredInventory]);
   const counts = useMemo(() => filteredInventory.reduce((sum, card) => ({
     owned: sum.owned + card.owned_qty, available: sum.available + card.available_qty, locked: sum.locked + card.locked_qty,
-  }), { owned: 0, available: 0, locked: 0 }), [filteredInventory]);
+    lands: sum.lands + (isLand(card) ? card.available_qty : 0),
+  }), { owned: 0, available: 0, locked: 0, lands: 0 }), [filteredInventory]);
+  const suggestedLands = Math.round(Number(targetSize) * 0.4);
   const total = (draft?.cards || []).reduce((sum, card) => sum + Number(card.quantity), 0);
   const invalidCards = draft?.cards.some(card => !Number.isInteger(card.quantity) || card.quantity < 1 || card.quantity > (cardById.get(String(card.card_id))?.available_qty || 0));
   const isCommander = /commander|edh|brawl/i.test(format);
@@ -533,6 +538,12 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
           </div>
           <div>
           <p role="status" style={{ margin: 0, padding: 'var(--space-4)', border: '1px solid var(--border-glass)', borderRadius: 'var(--radius-sm)', background: 'var(--surface-2)', color: 'var(--text-strong)', fontWeight: 600 }}>{inventoryLoading ? t('common.loading') : t('aiDeck.matchingCounts', counts)}</p>
+          {!inventoryLoading && !inventoryError && counts.lands < suggestedLands && (
+            <p role="status" style={{ padding: 'var(--space-4)', borderInlineStart: '3px solid var(--text-warning)', background: 'var(--surface-2)' }}>
+              <strong>{t('aiDeck.lowLands')}</strong>{' '}
+              {t('aiDeck.lowLandsHint', { available: counts.lands, suggested: suggestedLands, size: targetSize })}
+            </p>
+          )}
           {inventoryError && <p role="alert">{inventoryError} <button type="button" className="btn btn-secondary" onClick={() => { clearInventory(); setInventoryRevision(value => value + 1); }}>{t('aiDeck.retry')}</button></p>}
           {!inventoryLoading && !inventoryError && counts.available === 0 && <p>{t(colors.length || colorTheme || sets.length || excludedSets.length || containerIds.length ? 'aiDeck.emptyFilters' : 'aiDeck.emptyInventory')}</p>}
           </div>

@@ -496,6 +496,8 @@
   "aiDeck.errContainers": "Could not load your containers.",
   "aiDeck.includeCheckedOut": "Include checked-out cards",
   "aiDeck.matchingCounts": "Matching inventory: {owned} owned · {available} available · {locked} checked out",
+  "aiDeck.lowLands": "Low land supply.",
+  "aiDeck.lowLandsHint": "Available land copies: {available}. A typical {size}-card deck uses about {suggested}. Broaden your filters, add lands to your inventory, or continue if your strategy needs fewer.",
   "aiDeck.useAllAvailableLands": "Use all available lands",
   "aiDeck.emptyFilters": "No available cards match these filters. You can still ask questions, or change your selections to build a deck.",
   "aiDeck.retry": "Retry",

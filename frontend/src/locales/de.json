@@ -291,6 +291,8 @@
   "aiDeck.errContainers": "Deine Behälter konnten nicht geladen werden.",
   "aiDeck.includeCheckedOut": "Ausgecheckte Karten einbeziehen",
   "aiDeck.matchingCounts": "Passender Bestand: {owned} vorhanden · {available} verfügbar · {locked} ausgecheckt",
+  "aiDeck.lowLands": "Wenige Länder verfügbar.",
+  "aiDeck.lowLandsHint": "Verfügbare Länder: {available}. Ein Deck mit {size} Karten spielt üblicherweise etwa {suggested} Länder. Erweitere die Filter, füge Länder zum Bestand hinzu oder fahre fort, wenn deine Strategie weniger benötigt.",
   "aiDeck.useAllAvailableLands": "Alle verfügbaren Länder verwenden",
   "aiDeck.emptyFilters": "Keine verfügbaren Karten passen zu diesen Filtern. Du kannst trotzdem Fragen stellen oder die Auswahl ändern, um ein Deck zu bauen.",
   "aiDeck.retry": "Erneut versuchen",
