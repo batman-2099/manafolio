@@ -74,8 +74,11 @@ function Login({ onLoginSuccess, pendingContainer }) {
     return () => { cancelled = true; clearTimeout(retryTimer); document.removeEventListener('visibilitychange', onVis); };
   }, [configAttempt]);
 
-  // Creating an account (first-run owner, or self-registration) asks for the
-  // password twice and validates it; signing in does neither.
+  const pageTitle = t(configStatus !== 'ready' ? 'login.configTitle' : setupRequired ? 'login.setupSubmit' : isRegister ? 'login.register' : 'login.signIn');
+  useEffect(() => {
+    document.title = `${pageTitle} · Manafolio`;
+  }, [pageTitle]);
+
   const creating = isRegister || setupRequired;
   const passwordMismatch = creating && mismatchSubmitted && password !== confirmPassword;
 
@@ -145,7 +148,7 @@ function Login({ onLoginSuccess, pendingContainer }) {
             <span className="app-version">v{import.meta.env.VITE_APP_VERSION}</span>
           </div>
           <h1 style={{ fontSize: 'var(--text-xl)', margin: '0 0 0.5rem' }}>
-            {t(configStatus !== 'ready' ? 'login.configTitle' : setupRequired ? 'login.setupSubmit' : isRegister ? 'login.register' : 'login.signIn')}
+            {pageTitle}
           </h1>
           {configStatus === 'ready' && <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
             {t(setupRequired ? 'login.setupTagline' : isRegister ? 'login.taglineRegister' : 'login.taglineLogin')}
@@ -167,8 +170,8 @@ function Login({ onLoginSuccess, pendingContainer }) {
         {error && (
           <div role="alert" style={{
             padding: '0.75rem 1rem',
-            border: '1px solid var(--accent-red)',
-            color: 'var(--accent-red)',
+            border: '1px solid var(--text-negative)',
+            color: 'var(--text-negative)',
             fontSize: 'var(--text-md)',
             marginBottom: '1.5rem',
             borderRadius: 'var(--radius-sm)'
@@ -179,7 +182,7 @@ function Login({ onLoginSuccess, pendingContainer }) {
         {configStatus === 'loading' && <p role="status">{t('common.loading')}</p>}
         {configStatus === 'error' && (
           <div>
-            <p role="alert" style={{ color: 'var(--accent-red)' }}>{t('login.configError')}</p>
+            <p role="alert" style={{ color: 'var(--text-negative)' }}>{t('login.configError')}</p>
             <button type="button" className="btn btn-secondary" onClick={() => setConfigAttempt(n => n + 1)}>{t('common.retry')}</button>
           </div>
         )}
@@ -308,7 +311,7 @@ function Login({ onLoginSuccess, pendingContainer }) {
                   name="confirm-password"
                   autoComplete="new-password"
                   className="input-control"
-                  style={{ width: '100%', paddingLeft: '2.5rem', borderColor: passwordMismatch ? 'var(--accent-red)' : undefined }}
+                  style={{ width: '100%', paddingLeft: '2.5rem', borderColor: passwordMismatch ? 'var(--text-negative)' : undefined }}
                   placeholder={t('login.confirmPasswordPlaceholder')}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
@@ -318,7 +321,7 @@ function Login({ onLoginSuccess, pendingContainer }) {
                 <Lock size={16} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
               </div>
               {passwordMismatch && (
-                <p id="login-confirm-error" role="alert" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--accent-red)', fontSize: 'var(--text-md)', margin: '0.5rem 0 0' }}>
+                <p id="login-confirm-error" role="alert" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-negative)', fontSize: 'var(--text-md)', margin: '0.5rem 0 0' }}>
                   <ShieldAlert size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
                   {t('login.errPasswordMismatch')}
                 </p>

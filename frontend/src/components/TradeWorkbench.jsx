@@ -4,7 +4,7 @@ import { CONDITIONS, getPrintings, getLanguageNamesForGame, decodePrinting } fro
 import CardImage from './CardImage';
 import './TradeWorkbench.css';
 import { useReverseTokenPrompt } from '../utils/useReverseTokenPrompt';
-import { getPrintingBadgeLabel } from '../utils/cardPrinting';
+import { finishLabel } from '../utils/cardPrinting';
 
 async function api(path, body, signal) {
   const response = await fetch(`/api/${path}`, { signal, ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
@@ -108,7 +108,7 @@ export default function TradeWorkbench({ onUpdate, navigationGuardRef, recovery,
         <span>{card.location_name || t('trade.unassigned')}</span>
         <span>{card.compartment_label || card.compartment_idx || t('offline.unknown')}</span>
         <span>#{card.entry_id}</span>
-        <span>{getPrintingBadgeLabel(card.printing, card.foil_treatment) || card.printing}</span>
+        <span>{finishLabel(card.printing, card.foil_treatment, t)}</span>
         <span>{card.condition}</span>
         {card.grader !== 'Raw' && <span>{`${card.grader} ${card.grade || ''} ${card.cert_number || ''}`}</span>}
       </p>}
@@ -130,7 +130,7 @@ export default function TradeWorkbench({ onUpdate, navigationGuardRef, recovery,
   });
   return <section className="trade-workbench" aria-labelledby="trade-title">
     <header className="trade-heading">
-    <h2 id="trade-title" ref={heading} tabIndex={-1}>{t('trade.title')}</h2>
+    <h1 id="trade-title" className="page-title" ref={heading} tabIndex={-1}>{t('trade.title')}</h1>
     <p>{t('trade.intro')}</p>
     </header>
     {error && <p role="alert" className="trade-error">{error} {uncertain && error !== t('trade.retry') && t('trade.retry')}</p>}
@@ -143,7 +143,7 @@ export default function TradeWorkbench({ onUpdate, navigationGuardRef, recovery,
         <ul className="scan-review-list">{review[side].map((card, index) => <li className="scan-review-card" key={index}>
           <CardImage card={card} loading="lazy" />
           <div style={{ minWidth: 0 }}>
-          <strong>{card.quantity} × {identity(card)}</strong><p>{getPrintingBadgeLabel(card.printing, card.foil_treatment) || card.printing} · {card.condition}{card.entry_id ? ` · #${card.entry_id} · ${card.location_name || t('trade.unassigned')}` : ` · ${t('trade.unassigned')}`}</p>
+          <strong>{card.quantity} × {identity(card)}</strong><p>{finishLabel(card.printing, card.foil_treatment, t)} · {card.condition}{card.entry_id ? ` · #${card.entry_id} · ${card.location_name || t('trade.unassigned')}` : ` · ${t('trade.unassigned')}`}</p>
           <p>{card.estimate === null ? t('trade.unknown') : `${money(card.estimate * card.quantity, card.currency)} ${card.currency}`} {card.quoted_at && ` · ${card.quoted_at}`}</p>
           </div>
         </li>)}</ul>
@@ -179,7 +179,7 @@ export default function TradeWorkbench({ onUpdate, navigationGuardRef, recovery,
                 <CardImage card={card} loading="lazy" />
                 <strong>{identity(card)}</strong>
                 <p className="trade-metadata">
-                  <span>{card.quantity} × {getPrintingBadgeLabel(card.printing, card.foil_treatment) || card.printing}</span>
+                  <span>{card.quantity} × {finishLabel(card.printing, card.foil_treatment, t)}</span>
                   <span>{card.condition}</span>
                   <span>{card.location_name || t('trade.unassigned')}</span>
                   <span>#{card.entry_id}</span>

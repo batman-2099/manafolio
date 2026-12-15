@@ -48,6 +48,33 @@
   display: contents;
 }
 
+.deck-secondary-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-2);
+}
+
+.deck-secondary-tools h2 {
+  width: 100%;
+  margin: 0;
+  font-size: var(--text-lg);
+  color: var(--text-strong);
+  scroll-margin-block-start: calc(9rem + env(safe-area-inset-top, 0px));
+}
+
+.deck-secondary-tools p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+}
+
+.deck-secondary-tools .btn,
+.deck-primary-actions .btn {
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .deck-editor-identity {
   max-width: 100%;
   min-width: 0;
@@ -400,7 +427,7 @@
 .deck-source-error,
 .deck-source-field .deck-source-error,
 .deck-sleeved-field .deck-source-error {
-  color: var(--accent-red);
+  color: var(--text-negative);
 }
 
 .deck-properties-panel {
@@ -413,6 +440,33 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.deck-inventory {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.deck-inventory legend {
+  margin-bottom: var(--space-2);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.deck-inventory .sub-nav-tabs {
+  margin: 0;
+  flex-wrap: wrap;
+}
+
+.deck-inventory label {
+  flex-basis: auto;
+  overflow-wrap: anywhere;
+}
+
+.deck-inventory input {
+  flex-shrink: 0;
 }
 
 .deck-format-fields {
@@ -542,24 +596,168 @@
   gap: var(--space-2);
 }
 
-.deck-card-row,
-.deck-card-actions {
-  flex-wrap: wrap;
+.deck-card-list,
+.deck-card-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
 }
 
-.deck-card-actions {
-  max-width: 100%;
+.deck-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(108px, 110px * var(--deck-card-scale))), 1fr));
+  gap: var(--space-3);
 }
 
-.deck-card-actions > span {
-  white-space: normal !important;
+.deck-card-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 
-.deck-card-list .btn-icon-only,
-.deck-card-list .deck-card-actions > label {
-  min-width: calc(24px / var(--deck-card-scale));
-  min-height: calc(24px / var(--deck-card-scale));
+.deck-card-unavailable {
+  border-color: var(--text-negative);
+  background: color-mix(in srgb, var(--text-negative) 12%, var(--surface-1));
+}
+
+.deck-card-preview {
+  position: relative;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.deck-card-preview img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 488 / 680;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+
+.deck-card-preview .deck-commander-tag {
+  background: var(--accent-yellow);
+  color: var(--bg-primary);
+}
+
+.deck-card-grid .deck-commander-tag {
+  position: absolute;
+  inset: auto 0 0;
+}
+
+.deck-grid-quantity {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  background: var(--bg-secondary);
+  color: var(--accent-yellow);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  padding-inline: var(--space-1);
+  font-weight: 700;
+}
+
+.deck-card-list .deck-card-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(48%);
+  padding: var(--space-2) var(--space-3);
+}
+
+.deck-card-list .deck-card-preview {
+  display: grid;
+  grid-template-columns: min(35%, 56px * var(--deck-card-scale)) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  text-align: start;
+}
+
+.deck-card-list img {
+  grid-row: 1 / 3;
+}
+
+.deck-card-printing {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.deck-card-printing strong,
+.deck-card-quantity strong {
+  color: var(--text-strong);
+  font-size: var(--text-md);
+}
+
+.deck-card-location,
+.deck-card-warning {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.deck-card-location svg,
+.deck-card-warning svg {
+  flex-shrink: 0;
+}
+
+.deck-card-actions,
+.deck-card-actions label,
+.deck-card-quantity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.deck-card-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.deck-card-grid .deck-card-actions,
+.deck-card-grid .deck-card-location {
+  padding-inline: var(--space-1);
+}
+
+.deck-card-grid .deck-card-actions {
+  margin-top: auto;
+  padding-bottom: var(--space-1);
+}
+
+.deck-card-list .deck-card-actions {
+  grid-area: 1 / 2 / 3 / 3;
+  justify-content: flex-end;
+}
+
+.deck-card-warning {
+  color: var(--text-negative);
+  font-weight: 700;
+}
+
+.deck-card-actions label {
+  cursor: pointer;
+  min-height: 44px;
+  font-weight: 600;
+}
+
+.deck-card-actions label:has(:checked) {
+  color: var(--accent-green);
+}
+
+.deck-card-quantity strong {
+  min-width: 2ch;
+  text-align: center;
+}
+
+.deck-card-quantity .btn {
+  padding: 0;
+  min-height: 44px;
 }
 
 @media (max-width: 768px) {
@@ -617,21 +815,12 @@
     width: 100%;
   }
 
-  .deck-editor .deck-card-list .btn-icon-only,
-  .deck-card-list .deck-card-actions > label {
-    min-width: calc(44px / var(--deck-card-scale));
-    min-height: calc(44px / var(--deck-card-scale));
+  .deck-card-list .deck-card-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .deck-card-row > button {
-    flex-basis: 100% !important;
-  }
-
-  .deck-card-actions {
-    width: 100%;
-    min-width: 0;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+  .deck-card-list .deck-card-actions {
+    grid-area: auto;
   }
 
 

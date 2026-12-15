@@ -42,6 +42,9 @@ export async function runUiContainerRegressions() {
     if (url === '/api/collection?list_type=collection') return response(cards);
     if (['/api/storage-units', '/api/sets', '/api/decks'].includes(url)) return response([]);
     if (url === '/api/card-art/index') return response({});
+    if (url === '/api/locations/1/compartments') return response([1, 2].map(idx => ({
+      id: 10 + idx, location_id: 1, idx, display_label: `Page ${idx}`, capacity: 9, count: 1
+    })));
     if (url === '/api/locations/3/compartments') return response([{ id: 30, location_id: 3, idx: 1, display_label: 'Token row', capacity: 1, count: locations[2].occupied_slots, capacity_count: locations[2].total_cards }]);
     throw new Error(`Unexpected fixture request: ${url}`);
   };
@@ -83,6 +86,10 @@ export async function runUiContainerRegressions() {
     }} />));
     await click('common.next');
     assert(document.activeElement.id === 'create-container-title', 'layout heading receives focus');
+    assert(!host.querySelector('#container-layout-form :user-invalid'), 'entering Layout must not validate an untouched name');
+    for (const input of host.querySelectorAll('#container-layout-form input[required]')) {
+      assert(input.labels[0]?.textContent.includes(en['aiDeck.deckTypeRequired']), 'required layout fields are visibly marked');
+    }
     assert(host.querySelector('[aria-current="step"]')?.textContent.includes(en['container.step.layout']), 'layout is announced as current');
     await change('#create-container-name', 'Draft binder');
     for (const selector of ['#create-container-count', '#create-container-capacity']) {
@@ -182,11 +189,17 @@ export async function runUiContainerRegressions() {
     assert(tokenBox?.querySelector('.storage-card-quantity strong')?.textContent === '0', 'deck box badge excludes tokens');
     assert(!tokenBox.querySelector('.storage-capacity-warning'), 'gallery does not warn for token-only occupancy');
     await act(async () => tokenBox.click());
+    assert(document.activeElement === host.querySelector('.storage-workspace-main h1') && document.activeElement.textContent === 'Token box',
+      'opening the container focuses its title after the inventory loads');
+    const workspaceSelect = host.querySelector(`select[aria-label="${en['loc.selectContainer']}"]`);
+    workspaceSelect.focus();
+    await act(async () => root.render(<LocationManager statsTrigger={1} onUpdate={() => {}} showToast={() => {}} />));
+    assert(document.activeElement === workspaceSelect, 'ordinary inventory refreshes do not steal workspace focus');
     assert(button('collection.select') && !button('collection.select').disabled, 'token-only box keeps selection enabled');
     assert(!host.querySelector('.storage-capacity-warning'), 'token-only row does not warn');
     assert(host.querySelector('option[value="30"]').textContent === 'Token row', 'token-only row dropdown does not warn');
     await click('nav.more');
-    const resort = [...host.querySelectorAll('button')].find(node => node.textContent.trim() === 'Re-sort Container');
+    const resort = button('loc.resortContainer');
     assert(resort && !resort.disabled, 'token-only box keeps re-sort enabled');
     await click('loc.containerSettings');
     assert(host.querySelector('#container-settings-title') && host.textContent.includes('0 / 1'), 'settings capacity excludes tokens');
@@ -206,12 +219,16 @@ export async function runUiContainerRegressions() {
     assert(!host.querySelector('#container-settings-title') && button('collection.select'), 'Back closes container settings before leaving its workspace');
     await back();
     assert(button('loc.createContainer') && !host.querySelector('.storage-workspace-identity'), 'Back from an opened container returns to the gallery');
-    await act(async () => [...host.querySelectorAll('button')].find(node => node.textContent.includes('Token box')).click());
+    assert(document.activeElement.matches('.storage-gallery-open') && document.activeElement.textContent.includes('Token box'),
+      'browser Back restores focus to the originating container');
+    await act(async () => document.activeElement.click());
     const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
     await act(async () => host.querySelector(`button[aria-label="${en['nav.storage']}"]`).click());
     await popped;
     await act(async () => {});
     assert(button('loc.createContainer'), 'the explicit Storage button returns to the same gallery state');
+    assert(document.activeElement.matches('.storage-gallery-open') && document.activeElement.textContent.includes('Token box'),
+      'the Storage button restores the originating container too');
     cases.push('storage Back unwinds settings then workspace and matches the gallery button');
     await click('loc.createContainer');
     const importFile = host.querySelector('input[type="file"][accept*=".txt"]');
@@ -254,7 +271,12 @@ export async function runUiContainerRegressions() {
     ].map(card => ({ ...card, id: card.card_id, game: 'mtg', location_id: 3, compartment_id: 30, position: card.entry_id * 1000, quantity: card.entry_id === 1 ? 3 : 1 }));
     await act(async () => root.render(<LocationManager onUpdate={() => {}} showToast={() => {}} />));
     await act(async () => [...host.querySelectorAll('button')].find(node => node.textContent.includes('Token box')).click());
-    await act(async () => host.querySelector(`button[title="${en['loc.detailView']}"]`).click());
+    const layout = host.querySelector(`button[aria-label="${en['loc.physicalLayout']}"]`);
+    const gallery = host.querySelector(`button[aria-label="${en['loc.cardGallery']}"]`);
+    await act(async () => layout.click());
+    assert(layout.ariaPressed === 'true' && gallery.ariaPressed === 'false', 'physical layout exposes its state');
+    await act(async () => gallery.click());
+    assert(gallery.ariaPressed === 'true' && layout.ariaPressed === 'false', 'card gallery exposes its state');
     const tokenSection = () => host.querySelector(`section[aria-label="${en['tokens.title']}"]`);
     assert(tokenSection()?.querySelectorAll('button').length === 2, 'typed and token-set cards share a separate section, with duplicate pairs stacked');
     assert(!tokenSection().textContent.includes('Sample spell') && tokenSection().previousElementSibling.textContent.includes('Sample spell'), 'ordinary cards precede the token section');
@@ -273,6 +295,7 @@ export async function runUiContainerRegressions() {
     assert(getComputedStyle(missingTag).color === 'rgb(255, 255, 255)', 'Missing uses white lettering');
     const pairedImages = tokenButtons[0].querySelectorAll('img');
     assert(pairedImages.length === 2 && pairedImages[0].alt === 'Goblin' && pairedImages[1].alt === 'Soldier', 'paired token displays its front and reverse together in order');
+    assert(!tokenButtons[0].hasAttribute('aria-pressed'), 'inspector triggers outside selection mode are not toggles');
     assert(tokenButtons[1].querySelectorAll('img').length === 1, 'unpaired token keeps one image');
     const searchSelector = `input[aria-label="${en['shared.search']}"]`;
     await change(searchSelector, 'Soldier');
@@ -290,10 +313,16 @@ export async function runUiContainerRegressions() {
     assert(JSON.stringify(tokenPositions()) === JSON.stringify(expectedPositions), 'view sorting does not renumber stored slots');
     await click('collection.select');
     assert(tokenSection().querySelectorAll('button').length === 3, 'selection exposes every stored token entry rather than ambiguous stacks');
+    const destination = host.querySelector('fieldset select:has(option[value="1"])');
+    assert(destination?.labels[0]?.textContent === en['loc.moveSelectedTo'], 'the bulk destination has a persistent label');
+    const selectedToken = tokenSection().querySelector('button');
+    assert(selectedToken.ariaPressed === 'false', 'selectable entries start unpressed');
     await act(async () => tokenSection().querySelector('img[alt="Soldier"]').click());
     assert(host.textContent.includes('1 selected') && !button('loc.removeFromStorage').disabled, 'tokens remain selectable for existing container actions');
+    assert(selectedToken.ariaPressed === 'true' && selectedToken.textContent.includes('✓'), 'selected entries expose their state and a visible check');
     await act(async () => tokenSection().querySelector('img[alt="Goblin"]').click());
     assert(host.textContent.includes('0 selected') && button('loc.removeFromStorage').disabled, 'both token faces toggle the same owned entry');
+    assert(selectedToken.ariaPressed === 'false' && !selectedToken.textContent.includes('✓'), 'deselecting clears both indicators');
     cases.push('separate token gallery preserves classification, pairing, stacking, filtering, sorting and selection');
     await clear();
     cards = [{ ...cards[0], card_id: 'sample-incubator', name: 'Incubator', set_name: 'Sample Tokens',
@@ -303,6 +332,10 @@ export async function runUiContainerRegressions() {
     const nativeImages = tokenSection()?.querySelectorAll('img');
     assert(nativeImages?.length === 2 && nativeImages[1].alt === 'Phyrexian'
       && nativeImages[1].getAttribute('src') === '/logo.svg?native-back', 'native double-faced token renders both artworks without creating a second owned entry');
+    for (const image of nativeImages) {
+      const { width, height } = image.getBoundingClientRect();
+      assert(height > 0 && Math.abs(width / height - 0.718) < 0.01, 'both faces reserve card-shaped space regardless of source dimensions');
+    }
     cases.push('native token reverse artwork in container gallery');
     await clear();
     cards = [
@@ -345,6 +378,22 @@ export async function runUiContainerRegressions() {
     assert(host.querySelector('.storage-card-position--stacked')?.textContent === en['loc.slotRanges'].replace('{slots}', '3 - 5, 7, 9 - 10'),
       'slot summaries merge adjacent and overlapping quantities without filling gaps');
     cases.push('gap-aware slot ranges merge adjacency and overlapping copies');
+    await clear();
+    locations[0] = { ...locations[0], name: 'Sample binder', sort_order: 'custom', compartment_count: 2, total_cards: 3 };
+    cards = [1, 2].map(idx => ({ ...cards[0], entry_id: idx, location_id: 1, compartment_id: 10 + idx, position: 1000, quantity: idx === 1 ? 2 : 1 }));
+    await act(async () => root.render(<LocationManager onUpdate={() => {}} showToast={() => {}} />));
+    await act(async () => [...host.querySelectorAll('button')].find(node => node.textContent.includes('Sample binder')).click());
+    const stacked = [...host.querySelectorAll('.storage-card-position--stacked')];
+    assert(stacked.length === 2 && stacked[0].previousElementSibling.textContent === 'Page 1'
+      && stacked[0].textContent === en['loc.slotRanges'].replace('{slots}', '1 - 2')
+      && stacked[1].previousElementSibling.textContent === 'Page 2'
+      && stacked[1].textContent === en['loc.slotNumber'].replace('{n}', '1'),
+      'overlapping slot numbers on different pages retain separate visible labels and ranges');
+    assert(stacked.every(node => node.title.includes('Page 1, Slot 1') && node.title.includes('Page 2, Slot 1')), 'stack hover retains both exact positions');
+    await act(async () => host.querySelector('#stackContainerCardsOpt').click());
+    assert([...host.querySelectorAll('.storage-gallery-entry .storage-card-position')].map(node => node.textContent).join('; ') === 'Page 1, Slot 1; Page 2, Slot 1',
+      'unstacked entries retain their original page and stored slot');
+    cases.push('independent same-slot page summaries, hover and unstacked positions');
     return { passed: cases.length, cases };
   } finally {
     await clear();

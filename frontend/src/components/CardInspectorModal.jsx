@@ -4,7 +4,7 @@ import './CatalogueWorkbench.css';
 import { X, MapPin, Trash2, Star, Maximize2, ExternalLink, Search, Copy, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getCardDisplayName } from '../utils/langHelper';
 import { translatedName, setCode, isEnglish } from '../utils/languages';
-import { formatPrice, priceText } from '../utils/formatPrice';
+import { formatPrice, marketPriceText, priceText } from '../utils/formatPrice';
 import { resolveCardPrice } from '../utils/resolveCardPrice';
 import { tcgplayerUrl, manapoolUrl, searchUrl, priceSource, noLinkReason } from '../utils/marketplaceLinks';
 import CardImage from './CardImage';
@@ -21,7 +21,7 @@ import { getSlotNumber } from '../utils/getSlotNumber';
 import Modal from './Modal';
 import { isMtgToken, pairedCardName, reverseFace } from '../utils/tokenFaces';
 import { useReverseTokenPrompt } from '../utils/useReverseTokenPrompt';
-import { getPrintingBadgeLabel } from '../utils/cardPrinting';
+import { finishLabel } from '../utils/cardPrinting';
 
 // MTG color identity pips share the application's mana palette.
 const MTG_COLOR_BG = {
@@ -187,8 +187,30 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
     }
   };
 
+  const reverseCardId = reverseCard?.id ?? null;
+  const placementChanged = String(locationId) !== String(card.location_id || '') || listType !== (card.list_type || 'collection');
+  const marketValueChanged = (marketValue === '' ? null : Number(marketValue)) !== (card.market_value == null ? null : Number(card.market_value));
+  const dirty = mode === 'edit' && (
+    Number(q) !== Number(card.quantity ?? 1) || condition !== (card.condition || 'Near Mint')
+    || printing !== encodePrinting(card.printing, card.foil_treatment) || language !== (card.language || 'English')
+    || Number(purchasePrice) !== Number(card.purchase_price || 0) || reverseCardId !== (card.reverse_card_id ?? null)
+    || placementChanged || !!isTrade !== !!card.is_trade || missing !== !!card.missing
+    || notes !== (card.notes || '') || grader !== (card.grader || 'Raw') || grade !== String(card.grade ?? '')
+    || certNumber.trim() !== (card.cert_number || '').trim() || marketValueChanged
+  );
+
+  useEffect(() => {
+    if (!dirty && !writing) return;
+    const warnBeforeUnload = event => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [dirty, writing]);
+
   const handleClose = () => {
-    if (writingRef.current) return false;
+    if (writingRef.current || (dirty && !window.confirm(t('inspector.confirmDiscard')))) return false;
     printingRequest.current++;
     setLocalizedCard(null);
     if (hasToggledRef.current && onUpdate) {
@@ -238,7 +260,6 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
     e.preventDefault();
     if (!targetEntryId || !beginWrite()) return;
     const qNum = Math.max(1, parseInt(q, 10) || 1);
-    const reverseCardId = reverseCard?.id ?? null;
     try {
       const res = await fetch(`/api/collection/${targetEntryId}`, {
         method: 'PUT',
@@ -253,7 +274,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
           purchase_price: parseFloat(purchasePrice) || 0,
           // Metadata saves must not re-file the copy. An inventory change still
           // asks the server to resolve the chosen container for the new list.
-          ...(String(locationId || '') !== String(card.location_id || '') || listType !== (card.list_type || 'collection')
+          ...(placementChanged
             ? { location_id: locationId ? parseInt(locationId, 10) : null }
             : {}),
           list_type: listType,
@@ -267,7 +288,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
           // Only when it actually changed. A value just fetched from the provider is
           // already saved with that provider recorded as its source; sending it back
           // untouched would relabel it as hand-typed and exempt it from a refresh.
-          ...(marketValue !== (card.market_value == null ? '' : String(card.market_value))
+          ...(marketValueChanged
             ? { market_value: marketValue === '' ? null : parseFloat(marketValue) }
             : {})
         })
@@ -538,7 +559,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
               {(activeCard.number || activeCard.collector_number || activeCard.card_number) ? ` • #${activeCard.number || activeCard.collector_number || activeCard.card_number}` : ''}{activeCard.rarity ? ` • ${activeCard.rarity}` : ''} • {t(activeCard.list_type === 'graveyard' ? 'inspector.archived' : 'inspector.owned', { count: activeCard.quantity ?? 1 })}
             </p>
             {needsDeckDetails && deckDetails === undefined && !deckDetailsError && <p role="status">{t('common.loading')}</p>}
-            {needsDeckDetails && deckDetailsError && <p role="alert">
+            {needsDeckDetails && deckDetailsError && <p role="alert" style={{ color: 'var(--text-negative)' }}>
               {t('loc.errLoadCards')} <button type="button" className="btn btn-secondary" onClick={() => setDeckDetailsRetry(value => value + 1)}>{t('loc.retry')}</button>
             </p>}
             {(!needsDeckDetails || deckDetails) && <StoredEntryStatus card={needsDeckDetails ? { ...card, ...deckDetails } : card} />}
@@ -642,7 +663,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
         <div className="ci-info-col" style={{ flex: '1 1 320px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {writing && <p role="status">{t('inspector.saving')}</p>}
           {!writing && localizing && <p role="status">{t('common.loading')}</p>}
-          {mutationError && <p role="alert" style={{ color: 'var(--accent-red)' }}>{mutationError}</p>}
+          {mutationError && <p role="alert" style={{ color: 'var(--text-negative)' }}>{mutationError}</p>}
           {!writing && status && <p role="status">{status}</p>}
 
           {mode === 'edit' ? (
@@ -664,7 +685,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
               ) : null}
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: missing ? 'var(--surface-3)' : 'var(--surface-2)', padding: '0.6rem 0.9rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-glass)' }}>
                 <input type="checkbox" checked={missing} onChange={(e) => setMissing(e.target.checked)} id="isMissing" style={{ width: '16px', height: '16px', cursor: 'pointer' }} />
-                <label htmlFor="isMissing" style={{ cursor: 'pointer', margin: 0, fontWeight: 700, color: missing ? 'var(--accent-red)' : 'var(--text-strong)', fontSize: 'var(--text-sm)' }}>
+                <label htmlFor="isMissing" style={{ cursor: 'pointer', margin: 0, fontWeight: 700, color: missing ? 'var(--text-negative)' : 'var(--text-strong)', fontSize: 'var(--text-sm)' }}>
                   {t('inspector.markMissing')}
                 </label>
               </div>
@@ -692,7 +713,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
                     style={{ flex: 1 }}
                     value={marketValue}
                     onChange={(e) => setMarketValue(e.target.value)}
-                    placeholder={formatPrice(displayPrice)}
+                    placeholder={displayPrice > 0 ? formatPrice(displayPrice) : undefined}
                   />
                 </div>
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '0.3rem', lineHeight: 1.4 }}>
@@ -712,7 +733,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
                   ))}
                 </select>
                 {locationsLoading && <p role="status">{t('common.loading')}</p>}
-                {locationsError && <div role="alert">
+                {locationsError && <div role="alert" style={{ color: 'var(--text-negative)' }}>
                   <p>{t('inspector.errLocations')}</p>
                   <button type="button" className="btn btn-secondary" onClick={() => setLocationsVersion(version => version + 1)}>{t('common.retry')}</button>
                 </div>}
@@ -751,7 +772,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
                 {activeCard.cert_number && (
                   <div><span style={{ color: 'var(--text-muted)' }}>{t('inspector.specCert')}</span> <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{activeCard.cert_number}</span></div>
                 )}
-                <div><span style={{ color: 'var(--text-muted)' }}>{t('inspector.specPrinting')}</span> <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{getPrintingBadgeLabel(activeCard.printing, activeCard.foil_treatment) || activeCard.printing}</span></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>{t('inspector.specPrinting')}</span> <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{finishLabel(activeCard.printing, activeCard.foil_treatment, t)}</span></div>
                 <div><span style={{ color: 'var(--text-muted)' }}>{t('inspector.specLanguage')}</span> <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{activeCard.language}</span></div>
               </div>
 
@@ -891,10 +912,10 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
                 <div>
                   <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontWeight: 700 }}>{t('inspector.marketPrice')}</div>
                   <div style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--accent-yellow)', marginTop: '0.15rem' }}>
-                    {priceText(displayPrice, activeCard.price_currency)}
+                    {marketPriceText(displayPrice, activeCard.price_currency, t)}
                   </div>
                   {/* Provider prices retain their reported currency. */}
-                  {priceSource(activeCard) && (
+                  {displayPrice > 0 && priceSource(activeCard) && (
                     <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
                       {t('inspector.priceVia', { source: priceSource(activeCard).name, currency: priceSource(activeCard).currency })}
                     </div>
@@ -909,7 +930,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
                     <div style={{ fontSize: 'var(--text-sm)', color: 'var(--accent-yellow)', marginTop: '0.1rem', lineHeight: 1.35 }}>
                       {t('inspector.valueFromYou')}
                     </div>
-                  ) : activeCard.grader && activeCard.grader !== 'Raw' && (
+                  ) : displayPrice > 0 && activeCard.grader && activeCard.grader !== 'Raw' && (
                     <div style={{ fontSize: 'var(--text-sm)', color: 'var(--accent-yellow)', marginTop: '0.1rem', lineHeight: 1.35 }}>
                       {t('inspector.priceRawOnly')}
                     </div>
@@ -920,7 +941,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
                       NM price with nothing to explain it, and beats inventing a
                       condition multiplier, which would be a made-up number wearing
                       the same styling as a real one. */}
-                  {!(activeCard.market_value > 0) && condition && condition !== 'Near Mint' && (
+                  {displayPrice > 0 && !(activeCard.market_value > 0) && condition && condition !== 'Near Mint' && (
                     <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '0.1rem', lineHeight: 1.35 }}>
                       {t('inspector.priceNearMintOnly', { condition })}
                     </div>
@@ -1026,7 +1047,7 @@ function CardInspectorSelection(props) {
         <div className="stored-entry-choices" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', margin: '1rem 0' }}>
           {entries.map(entry => (
             <button key={entry.entry_id || entry.id} type="button" className="btn btn-secondary" onClick={() => setSelectedEntry(entry)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'start', padding: '0.75rem' }}>
-              <span>{getPrintingBadgeLabel(entry.printing, entry.foil_treatment) || entry.printing || 'Normal'} · {entry.condition || 'Near Mint'} · {entry.language || 'English'} · ×{entry.quantity ?? 1}</span>
+              <span>{finishLabel(entry.printing, entry.foil_treatment, t)} · {entry.condition || 'Near Mint'} · {entry.language || 'English'} · ×{entry.quantity ?? 1}</span>
               <span>{[entry.storage_unit_name, entry.location_name || (entry.location_id ? t('inspector.currentStorage') : t('bulk.unassignedPile')), entry.compartment_name, entry.position != null && getSlotNumber(entry) != null ? t('stocktake.slot', { slot: getSlotNumber(entry) }) : null].filter(Boolean).join(' · ')}</span>
               <StoredEntryStatus card={entry} />
             </button>

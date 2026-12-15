@@ -16,6 +16,10 @@ function SharedContainer({ shareToken, containerId }) {
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const [pageIndex, setPageIndex] = useState(0);
+  const pageTitle = error ? t('shared.unavailable') : data?.location.name || t('shared.containerTitle');
+  useEffect(() => {
+    document.title = `${pageTitle} · Manafolio`;
+  }, [pageTitle]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,7 +63,7 @@ function SharedContainer({ shareToken, containerId }) {
           <p role="status">{loading ? t('common.loading') : ''}</p>
           {loading && <div className="spinner" aria-hidden="true" />}
           {error && <>
-            <ShieldAlert size={48} aria-hidden="true" style={{ color: 'var(--accent-red)', marginBottom: '1rem' }} />
+            <ShieldAlert size={48} aria-hidden="true" style={{ color: 'var(--text-negative)', marginBottom: '1rem' }} />
             <h1 style={{ color: 'var(--text-strong)', fontSize: '1.25rem', marginBottom: '0.5rem' }}>{t('shared.unavailable')}</h1>
             <p role="alert" style={{ color: 'var(--text-secondary)' }}>{error}</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.75rem', marginTop: '1.5rem' }}>

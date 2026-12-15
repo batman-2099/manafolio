@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import './CatalogueWorkbench.css';
 import { Search, Plus, X, ShieldAlert, Check, MousePointerClick, Zap, Undo2, Maximize2, Download } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { priceText } from '../utils/formatPrice';
+import { marketPriceText, priceText } from '../utils/formatPrice';
 import { resolveCardPrice, getPrintingPrice } from '../utils/resolveCardPrice';
 import CardEntryFields from './CardEntryFields';
 import SetCodeField from './SetCodeField';
@@ -68,7 +68,7 @@ function ImportLog({ entries }) {
         style={{ maxHeight: 'min(200px, 30dvh)', overflowY: 'auto', overflowWrap: 'anywhere', padding: '0.6rem', marginTop: '0.4rem', borderRadius: 'var(--radius-sm)', background: 'var(--surface-1)', fontSize: 'var(--text-sm)' }}
       >
         {entries.map(entry => (
-          <div key={entry.id} role={entry.stage === 'failed' ? 'alert' : undefined} style={{ padding: '0.2rem 0', color: entry.stage === 'failed' ? 'var(--accent-red)' : 'var(--text-secondary)' }}>
+          <div key={entry.id} role={entry.stage === 'failed' ? 'alert' : undefined} style={{ padding: '0.2rem 0', color: entry.stage === 'failed' ? 'var(--text-negative)' : 'var(--text-secondary)' }}>
             <time dateTime={new Date(entry.time).toISOString()} style={{ color: 'var(--text-muted)' }}>{timeFormat.format(entry.time)}</time>
             {' · '}{t(`importLog.${entry.stage}`, entry)}
             {entry.set ? ` · ${t('importLog.set', { set: entry.set })}` : ''}
@@ -799,6 +799,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
         const price = selectedCard.price_trend || 0;
         if (rarity.includes('holo') || rarity.includes('secret') || rarity.includes('ultra') || price > 10) {
           confetti({
+            disableForReducedMotion: true,
             particleCount: 150,
             spread: 80,
             origin: { y: 0.6 }
@@ -983,7 +984,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
       <div className="search-workspace">
         <div className="search-query">
         <div className="catalogue-heading">
-          <h2 style={{ fontSize: 'var(--text-lg)', margin: 0, color: 'var(--text-strong)' }}>{t('search.title', { game: gameLabel(game) })}</h2>
+          <h1 style={{ fontSize: 'var(--text-lg)', margin: 0, color: 'var(--text-strong)' }}>{t('search.title', { game: gameLabel(game) })}</h1>
         </div>
         <form ref={searchFormRef} onSubmit={handleSearch} className="search-query-form">
           <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.75rem' }}>
@@ -1222,8 +1223,8 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
       )}
 
       {searchError && (
-        <div role="alert" className="glass-panel" style={{ borderLeft: '4px solid var(--accent-red)', background: 'var(--surface-2)', padding: '1.25rem', marginBottom: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          <h3 style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--accent-red)', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+        <div role="alert" className="glass-panel" style={{ borderLeft: '4px solid var(--text-negative)', background: 'var(--surface-2)', padding: '1.25rem', marginBottom: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          <h3 style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--text-negative)', display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
             <ShieldAlert size={18} />
             {t(`searchErr.${searchError.kind}.title`)}
           </h3>
@@ -1339,7 +1340,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
             {bulkAdding ? t('search.adding') : t('search.addN', { count: selectedIds.size })}
           </button>
           <button type="button" className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem', marginLeft: 'auto' }} onClick={exitSelectMode}>{t('bulk.done')}</button>
-          {bulkErrors.length > 0 && <div role="alert" style={{ flexBasis: '100%', color: 'var(--accent-red)' }}>
+          {bulkErrors.length > 0 && <div role="alert" style={{ flexBasis: '100%', color: 'var(--text-negative)' }}>
             <p>{t('search.bulkRetry')}</p>
             <ul>{bulkErrors.map(failure => <li key={failure.card_id}>
               {displayName(cards.find(card => card.id === failure.card_id) || { name: failure.card_id })}: {failure.error || t('search.errAddCards')}
@@ -1408,7 +1409,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
                   ) : null}
                   <div className="tcg-card-meta">
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '70%' }}>{card.set_name}</span>
-                    <span className="tcg-card-price">{priceText(card.price_trend, card.price_currency)}</span>
+                    <span className="tcg-card-price">{marketPriceText(card.price_trend, card.price_currency, t)}</span>
                   </div>
                 </div>
               </div>
@@ -1492,8 +1493,8 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
                 </div>
               </button>
               <div style={{ minWidth: 0, flex: 1, overflow: 'hidden' }}>
-                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('search.tcgMarketPrice', { printing })}</div>
-                <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--accent-yellow)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{priceText(resolveCardPrice(selectedCard, printing), selectedCard.price_currency)}</div>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('search.tcgMarketPrice', { printing: getPrintings().find(option => option.value === printing)?.label ?? printing })}</div>
+                <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--accent-yellow)' }}>{marketPriceText(resolveCardPrice(selectedCard, printing), selectedCard.price_currency, t)}</div>
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{t('search.rarityLabel')} <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{selectedCard.rarity}</span></div>
               </div>
             </div>
@@ -1520,7 +1521,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
                 </div>
               )}
 
-              {quickAddError && <p role="alert" style={{ color: 'var(--accent-red)', overflowWrap: 'anywhere' }}>{quickAddError}</p>}
+              {quickAddError && <p role="alert" style={{ color: 'var(--text-negative)', overflowWrap: 'anywhere' }}>{quickAddError}</p>}
               <div role="status" aria-live="polite">
                 {(adding || localizing) && <p style={{ color: 'var(--text-secondary)' }}>{t(adding ? 'search.adding' : 'common.loading')}</p>}
               </div>
@@ -1575,7 +1576,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
               <p style={{ margin: '0.2rem 0 0', color: 'var(--text-muted)', fontSize: 'var(--text-sm)' }}>{t('csvPreview.destination', { destination: t(csvPreview.listType === 'arena' ? 'collection.arena' : 'nav.collection') })}</p>
             </div>
             {csvPreview.stale && <p role="status" style={{ margin: 0, color: 'var(--text-secondary)' }}>{t('csvPreview.stale')}</p>}
-            {csvPreview.previewError && <p role="alert" style={{ margin: 0, color: 'var(--accent-red)' }}>{csvPreview.previewError}</p>}
+            {csvPreview.previewError && <p role="alert" style={{ margin: 0, color: 'var(--text-negative)' }}>{csvPreview.previewError}</p>}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem', fontSize: 'var(--text-sm)' }}>
               {[
                 [t('csvPreview.cards'), csvPreview.cards || 0],
@@ -1609,7 +1610,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
             </div>
             {csvPreview.errors.length > 0 && (
               <div role="alert" style={{ display: 'grid', gap: '0.4rem' }}>
-                <strong style={{ color: 'var(--accent-red)', fontSize: 'var(--text-sm)' }}>{t('csvPreview.errors')}</strong>
+                <strong style={{ color: 'var(--text-negative)', fontSize: 'var(--text-sm)' }}>{t('csvPreview.errors')}</strong>
                 <div style={{ maxHeight: '180px', overflowY: 'auto', display: 'grid', gap: '0.35rem' }}>
                   {csvPreview.errors.map((error, index) => (
                     <div key={`${error}-${index}`} style={{ padding: '0.5rem 0.6rem', borderRadius: 'var(--radius-sm)', background: 'var(--surface-2)', color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>{error}</div>
@@ -1657,7 +1658,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
             )}
             {importSummary.failed.items.length > 0 && (
               <div style={{ display: 'grid', gap: '0.4rem' }}>
-                <strong style={{ color: 'var(--accent-red)', fontSize: 'var(--text-sm)' }}>{t('importSummary.failedCards')}</strong>
+                <strong style={{ color: 'var(--text-negative)', fontSize: 'var(--text-sm)' }}>{t('importSummary.failedCards')}</strong>
                 <div style={{ maxHeight: '180px', overflowY: 'auto', display: 'grid', gap: '0.35rem' }}>
                   {importSummary.failed.items.map((item, index) => (
                     <div key={`${item.name}-${index}`} style={{ padding: '0.5rem 0.6rem', borderRadius: 'var(--radius-sm)', background: 'var(--surface-2)', color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>{item.quantity}× {item.name}</div>

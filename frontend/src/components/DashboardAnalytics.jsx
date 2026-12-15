@@ -105,9 +105,9 @@ export default function DashboardAnalytics({ analytics, inventory = 'all' }) {
                           <YAxis type="category" dataKey="name" stroke="var(--text-secondary)" width={85} tickLine={false} style={{ fontSize: '0.75rem' }} />
                         </>
                       )}
-                      <Tooltip contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)', color: 'var(--text-primary)' }} labelStyle={{ color: 'var(--text-primary)' }} itemStyle={{ color: 'var(--text-primary)' }} formatter={(value, name) => [number(value), name]} />
+                      <Tooltip isAnimationActive={false} contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)', color: 'var(--text-primary)' }} labelStyle={{ color: 'var(--text-primary)' }} itemStyle={{ color: 'var(--text-primary)' }} formatter={(value, name) => [number(value), name]} />
                       <Legend formatter={value => <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>{value}</span>} />
-                      {chart.series.map(series => <Bar key={series.key} dataKey={series.key} name={series.label} fill={series.color} stackId={chart.stacked ? 'inventory' : undefined} />)}
+                      {chart.series.map(series => <Bar key={series.key} isAnimationActive={false} dataKey={series.key} name={series.label} fill={series.color} stackId={chart.stacked ? 'inventory' : undefined} />)}
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

@@ -36,6 +36,9 @@ export async function runLookupStateRegressions() {
   const slab = { game: 'mtg', cert: { grader: 'PSA', grade: 9, cert_number: '12345678', subject: 'Fixture slab' }, candidates: [card, { ...card, id: 'slab-b', name: 'Printing B' }] };
   const setsUrl = '/api/sets?game=mtg&lang=English&tree=1';
   const countsUrl = '/api/scan-sets?game=mtg&lang=English';
+  const catalogsUrl = '/api/admin/catalogs';
+  const modelsUrl = '/api/admin/models';
+  let deferCatalogReads = true;
   const tree = [{ id: 'mtg-tst', name: 'Fixture set', children: [] }];
   let added = 0;
   let selection;
@@ -51,8 +54,9 @@ export async function runLookupStateRegressions() {
     window.fetch = async (url, options = {}) => {
       url = String(url);
       if (url === '/api/card-art/index') return response({ ids: [] });
-      if (url === '/api/admin/catalogs') return response({ catalogs: [{ game: 'mtg', lang: 'English', cached: 0 }] });
-      if (url === '/api/admin/models') return response({});
+      if (deferCatalogReads && (url === catalogsUrl || url === modelsUrl)) return new Promise(resolve => pending.set(url, resolve));
+      if (url === catalogsUrl) return response({ catalogs: [{ game: 'mtg', lang: 'English', cached: 0 }] });
+      if (url === modelsUrl) return response({});
       if (url === '/api/admin/catalogs/build') {
         requests.push({ url, body: JSON.parse(options.body) });
         return response({});
@@ -89,6 +93,22 @@ export async function runLookupStateRegressions() {
     await act(async () => submit());
     await settle('/api/collection/cert/87654321', { ...slab, cert: { ...slab.cert, cert_number: '87654321' } });
     assert(certInput.value === '87654321' && host.textContent.includes('87654321'), 'a new certificate can be looked up after completion');
+
+    await render(<CatalogPanel showToast={showToast} />);
+    await settle(catalogsUrl, {}, 503);
+    assert(host.querySelector('[role="alert"]')?.textContent.includes('503') && !host.textContent.includes(en['catalog.buildYourOwn']),
+      'initial catalog failure offers recovery instead of presenting an incomplete setup');
+    await click(button('common.retry'));
+    await settle(catalogsUrl, { catalogs: [{ game: 'mtg', lang: 'English' }], progress: { game: 'mtg', lang: 'English', phase: 'cache', done: 3, total: 7 } });
+    assert(button('common.stop') && host.textContent.includes('3/7'), 'build progress does not wait for engine status');
+    await settle(modelsUrl, {}, 503);
+    assert(host.querySelector('[role="alert"]')?.textContent.includes(en['catalog.errLoadEngine']) && button('common.stop'),
+      'an optional engine failure leaves the active build controllable');
+    await click(button('common.retry'));
+    await settle(modelsUrl, { models: [{ present: true, bytes: 123 }] });
+    assert(!host.querySelector('[role="alert"]') && host.textContent.includes(en['catalog.installed']) && host.textContent.includes('3/7'),
+      'engine retry restores status without resetting catalog progress');
+    deferCatalogReads = false;
 
     for (const failedUrl of [setsUrl, countsUrl]) {
       await render(<CatalogPanel key={failedUrl} showToast={showToast} />);
@@ -134,7 +154,7 @@ export async function runLookupStateRegressions() {
     await settle('/api/collection/bulk');
     await bulk;
     assert(notices.at(-1)[0] === de['bulk.done'] && selection.selectedIds.size === 0, 'success fallback uses active locale');
-    return { passed: ['deferred slab lookup/add conflicts and retry', 'both catalog HTTP errors, retry and selected build', 'localized bulk fallbacks'] };
+    return { passed: ['deferred slab lookup/add conflicts and retry', 'catalog and engine recovery during a build', 'both set picker HTTP errors, retry and selected build', 'localized bulk fallbacks'] };
   } finally {
     await act(async () => root.unmount());
     host.remove();

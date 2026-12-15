@@ -79,7 +79,7 @@ export default function CardAiExplain({ cardId, disabled, style }) {
           {t('aiExplain.loading')}
         </p>}
         {error && <div>
-          <p role="alert" style={{ color: 'var(--accent-red)' }}>{error}</p>
+          <p role="alert" style={{ color: 'var(--text-negative)' }}>{error}</p>
           <button type="button" className="btn btn-secondary" onClick={explain} disabled={disabled}>{t('common.retry')}</button>
         </div>}
         {explanation && <div role="status" style={{ whiteSpace: 'pre-wrap' }}>{explanation}</div>}

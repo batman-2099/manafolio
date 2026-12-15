@@ -145,7 +145,7 @@ export default function CreateContainerModal({ onClose, onCreate, setsList = [],
         {step === 1 && (
           <form id="container-layout-form" onSubmit={event => { event.preventDefault(); if (event.currentTarget.reportValidity()) next(); }} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label htmlFor="create-container-name">{t('container.name')}</label>
+              <label htmlFor="create-container-name">{t('container.name')} ({t('aiDeck.deckTypeRequired')})</label>
               <input id="create-container-name" required pattern=".*\S.*" disabled={submitting} className="input-control" placeholder={t('container.namePlaceholder', { type: typeLabel(TYPE_META.find(m => m.type === type) || TYPE_META[0]) })} value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             {storageUnitsLoading && <p role="status">{t('common.loading')}</p>}
@@ -162,11 +162,11 @@ export default function CreateContainerModal({ onClose, onCreate, setsList = [],
             </div>
             <div style={{ display: 'flex', gap: '0.9rem', flexWrap: 'wrap' }}>
               <div className="form-group" style={{ marginBottom: 0 }}>
-                <label htmlFor="create-container-count">{t(`container.${kind}.label`)}</label>
+                <label htmlFor="create-container-count">{t(`container.${kind}.label`)} ({t('aiDeck.deckTypeRequired')})</label>
                 <input id="create-container-count" type="number" required min="1" max={Number.MAX_SAFE_INTEGER} step="1" disabled={submitting} className="input-control" value={count} onChange={(e) => setCount(e.target.value)} style={{ width: '110px' }} />
               </div>
               <div className="form-group" style={{ marginBottom: 0 }}>
-                <label htmlFor="create-container-capacity">{t(`container.${kind}.perLabel`)}</label>
+                <label htmlFor="create-container-capacity">{t(`container.${kind}.perLabel`)} ({t('aiDeck.deckTypeRequired')})</label>
                 <input id="create-container-capacity" type="number" required min="1" max={Number.MAX_SAFE_INTEGER} step="1" disabled={submitting} className="input-control" value={capacity} onChange={(e) => setCapacity(e.target.value)} style={{ width: '110px' }} />
               </div>
             </div>
@@ -210,7 +210,7 @@ export default function CreateContainerModal({ onClose, onCreate, setsList = [],
             {step === 0 ? t('common.cancel') : (<><ArrowLeft size={14} aria-hidden="true" /> {t('common.back')}</>)}
           </button>
           {step < STEPS.length - 1 ? (
-            <button type={step === 1 ? 'submit' : 'button'} form={step === 1 ? 'container-layout-form' : undefined} className="btn btn-primary" disabled={submitting} onClick={step === 1 ? undefined : next} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+            <button key={STEPS[step]} type={step === 1 ? 'submit' : 'button'} form={step === 1 ? 'container-layout-form' : undefined} className="btn btn-primary" disabled={submitting} onClick={step === 1 ? undefined : next} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
               {t('common.next')} <ArrowRight size={14} aria-hidden="true" />
             </button>
           ) : (

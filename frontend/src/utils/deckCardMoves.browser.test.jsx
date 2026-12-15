@@ -85,6 +85,7 @@ export async function runDeckCardMoveRegressions() {
     throw new Error(`Unexpected movement fixture request: ${url}`);
   };
   const button = (key, scope = host) => [...scope.querySelectorAll('button')].find(element => element.textContent.trim() === en[key] || element.getAttribute('aria-label') === en[key]);
+  const cardButton = key => host.querySelector(`button[aria-label="${en[key]}: ${card.name} #${card.number}"]`);
   const click = async element => {
     assert(element && !element.matches(':disabled'), 'action must exist and be enabled');
     await act(async () => { element.focus(); element.click(); });
@@ -130,7 +131,7 @@ export async function runDeckCardMoveRegressions() {
     assert(deckCardMovePrompt({ ...deck, inventory_type: 'graveyard' }, { ...deck, inventory_type: 'graveyard' }, []), 'same-inventory Graveyard changes prompt');
 
     await renderManual();
-    await click(button('deck.decreaseQty'));
+    await click(cardButton('deck.decreaseQty'));
     const trigger = button('common.save');
     await click(trigger);
     assert(dialog()?.textContent.includes('1 × First printing') && !requests.length, 'manual decrease prompts before saving');
@@ -155,18 +156,18 @@ export async function runDeckCardMoveRegressions() {
     assert(!dialog() && deck.cards[0].source_entry_id === 900, 'successful save refreshes moved deck sources');
     holdSave = false;
     await retryDetails('aiDeck.saved', 2);
-    await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${card.name}"]`));
+    await click(cardButton('deck.previewArt'));
     assert(host.querySelector('#deck-card-source').value === '900', 'the recovered editor uses the moved source from the server');
     await click(button('common.close', host.querySelector('dialog')));
 
     const beforeAddLocations = locationRequests;
-    await click(button('deck.increaseQty'));
+    await click(cardButton('deck.increaseQty'));
     await click(button('common.save'));
     assert(dialog()?.textContent.includes('Linked box') && !host.querySelector('#deck-card-move-destination') && locationRequests === beforeAddLocations, 'additions-only prompt names linked container and does not fetch destinations');
     await click(button('deck.cardMoveSave'));
     assert(requests.at(-1).body.card_moves.removed_location_id === null, 'additions-only payload explicitly includes null removal destination');
 
-    await click(button('deck.decreaseQty'));
+    await click(cardButton('deck.decreaseQty'));
     await click(button('common.save'));
     await click(button('deck.cardMoveSkip'));
     assert(!requests.at(-1).body.card_moves && deck.cards[0].quantity === 1, 'explicit skip saves original editor payload without movement');
@@ -175,7 +176,7 @@ export async function runDeckCardMoveRegressions() {
     assert(!dialog() && requests.at(-1).body.notes === 'Metadata only' && !requests.at(-1).body.card_moves, 'metadata-only saves bypass prompt');
 
     locationFailure = true;
-    await click(button('deck.removeFromDeck'));
+    await click(cardButton('deck.removeFromDeck'));
     await click(button('common.save'));
     assert(dialog().textContent.includes(en['deck.cardMoveLoadError']) && button('deck.cardMoveSave').disabled && !button('deck.cardMoveSkip').disabled, 'loading failure offers retry and skip without an empty false-success state');
     locationFailure = false;
@@ -193,7 +194,7 @@ export async function runDeckCardMoveRegressions() {
 
     deck = { ...originalDeck, container_id: null, container_name: null };
     await renderManual();
-    await click(button('deck.decreaseQty'));
+    await click(cardButton('deck.decreaseQty'));
     await click(button('common.save'));
     assert(!dialog() && !requests.at(-1).body.card_moves, 'ordinary unlinked save bypasses prompt');
 
@@ -249,8 +250,8 @@ export async function runDeckCardMoveRegressions() {
     assert(!dialog() && !requests.at(-1).body.card_moves, 'older unlinked AI source data bypasses prompt');
     deck = structuredClone(originalDeck);
     await renderManual();
-    await click(button('deck.decreaseQty'));
-    await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${card.name}"]`));
+    await click(cardButton('deck.decreaseQty'));
+    await click(cardButton('deck.previewArt'));
     await change(host.querySelector('#deck-card-source'), '22');
     assert(dialog(), 'source-selection auto-save also prompts for pending quantity deltas');
     await click(button('deck.cardMoveSkip'));

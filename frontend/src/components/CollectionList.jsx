@@ -2,9 +2,9 @@ import { useState, useEffect, useMemo, useId } from 'react';
 import './CatalogueWorkbench.css';
 import { Search, Trash2, Edit2, LayoutGrid, List, SlidersHorizontal, X, MousePointerClick, Download, ChevronDown } from 'lucide-react';
 import { pairedCardName } from '../utils/tokenFaces';
-import { priceText } from '../utils/formatPrice';
+import { marketPriceText, priceText } from '../utils/formatPrice';
 import { CONDITIONS, getPrintings, GRADERS, matchesPrinting as matchesPrintingOption } from '../utils/cardOptions';
-import { getPrintingBadgeLabel, getPrintingBadgeStyle, getFoilOverlayClass } from '../utils/cardPrinting';
+import { finishLabel, getPrintingBadgeStyle, getFoilOverlayClass } from '../utils/cardPrinting';
 import { getCardRarityBorder, getRarityBadgeLabel, getRarityBadgeStyle } from '../utils/cardRarity';
 import { COLLECTION_SORT_CRITERIA, sortCardsByOrder } from '../utils/cardSort';
 import { buildCollectionExport } from '../utils/collectionExport';
@@ -39,6 +39,24 @@ function Field({ label, id, children }) {
     <div className="form-group" style={{ marginBottom: 0 }}>
       <label htmlFor={id} style={labelStyle}>{label}</label>
       {children}
+    </div>
+  );
+}
+
+function BulkField({ label, count, onApply, children }) {
+  const { t } = useT();
+  const [value, setValue] = useState('');
+  return (
+    <div className="bulk-field">
+      <label>{label}
+        <select className="select-control" value={value} disabled={!count} onChange={event => setValue(event.target.value)}>
+          <option value="">—</option>
+          {children}
+        </select>
+      </label>
+      <button type="button" className="btn btn-secondary" disabled={!count || !value} onClick={async () => {
+        if (await onApply(value)) setValue('');
+      }}>{t('bulk.applyTo', { count })}<span className="sr-only">: {label}</span></button>
     </div>
   );
 }
@@ -110,12 +128,14 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
 
   // Multi-select / bulk actions — shared long-press + /api/collection/bulk logic.
   const {
-    selectMode, setSelectMode, selectedIds, setSelectedIds, toggleSelect, selectAt, clearSelection, exitSelectMode,
-    bulkMoveTarget, setBulkMoveTarget, bulkPending, pressHandlers, longPressFired, runBulk,
+    selectMode, setSelectMode, selectedIds, setSelectedIds, selectAt, clearSelection, exitSelectMode,
+    bulkMoveTarget, setBulkMoveTarget, bulkPending, pressHandlers, longPressFired, runBulk: commitBulk,
   } = useMultiSelect({ showToast, onChanged: onUpdate });
+  const [reviewSelection, setReviewSelection] = useState(false);
 
   useEffect(() => {
     setSelectedIds(new Set());
+    setReviewSelection(false);
     setLocationFilter([]);
     setBulkMoveTarget('');
   }, [subTab, setSelectedIds, setBulkMoveTarget]);
@@ -346,7 +366,25 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
 
   // In select mode, render the unstacked list so every entry is individually
   // selectable and bulk actions hit real entry_ids (stacking merges rows).
-  const displayCards = selectMode ? filteredCollection : processedCollection;
+  const matchingSelection = useMemo(() => selectedIds.size
+    ? filteredCollection.filter(item => selectedIds.has(item.entry_id))
+    : EMPTY_COLLECTION, [filteredCollection, selectedIds]);
+  const hiddenCount = selectedIds.size - matchingSelection.length;
+  const reviewing = reviewSelection && selectedIds.size > 0;
+  useEffect(() => {
+    if (!selectedIds.size) {
+      setReviewSelection(false);
+      setBulkMoveTarget('');
+    }
+  }, [selectedIds.size, setBulkMoveTarget]);
+  const displayCards = !selectMode ? processedCollection : reviewing ? matchingSelection : filteredCollection;
+  const runBulk = (action, value, message) => {
+    if (hiddenCount) {
+      const warning = t('bulk.confirmHidden', { count: selectedIds.size, hidden: hiddenCount });
+      message = message ? `${message}\n${warning}` : warning;
+    }
+    return commitBulk(action, value, message);
+  };
   const pageCount = Math.max(1, Math.ceil(displayCards.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   // ponytail: paginate only rendering; filters, exports and bulk selection keep all matches.
@@ -362,13 +400,21 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
     }), `manafolio-${subTab}-view.${format}`);
   };
 
-  const totalValues = useMemo(() => {
+  const { totalValues, copies, unpriced } = useMemo(() => {
     const totals = new Map();
+    let copies = 0;
+    let unpriced = 0;
     for (const item of filteredCollection) {
+      const quantity = item.quantity || 1;
+      copies += quantity;
+      if (!(item.price_trend > 0)) {
+        unpriced += quantity;
+        continue;
+      }
       const currency = item.price_currency || '';
-      totals.set(currency, (totals.get(currency) || 0) + (item.price_trend || 0) * (item.quantity || 1));
+      totals.set(currency, (totals.get(currency) || 0) + item.price_trend * quantity);
     }
-    return [...totals].map(([currency, value]) => priceText(value, currency)).join(' + ');
+    return { copies, unpriced, totalValues: [...totals].map(([currency, value]) => priceText(value, currency)).join(' + ') };
   }, [filteredCollection]);
 
   const paginationControls = hasCollection && pageCount > 1 && (
@@ -389,6 +435,7 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
 
   return (
     <div className="collection-workbench">
+      <h1 className="sr-only">{t('nav.collection')}</h1>
       <div className="collection-inventory-picker form-group">
         <label htmlFor="collection-inventory">{t('collection.inventory')}</label>
         <select id="collection-inventory" className="select-control" value={subTab} disabled={bulkPending} onChange={event => setSubTab(event.target.value)}>
@@ -661,7 +708,7 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
           {/* Multi-select toggle (long-press cards is the primary path) */}
           <button
             className={`btn ${selectMode ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+            onClick={() => { setReviewSelection(false); if (selectMode) exitSelectMode(); else setSelectMode(true); }}
             aria-pressed={selectMode}
             disabled={bulkPending}
             style={{ fontSize: 'var(--text-sm)', padding: '0.4rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
@@ -727,8 +774,10 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
       {/* Result summary bar */}
       {hasCollection && !selectMode && (
         <div role="status" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', fontSize: 'var(--text-md)', color: 'var(--text-secondary)', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <span><strong style={{ color: 'var(--text-strong)' }}>{displayCards.length}</strong> {t('collection.cardUnit', { count: displayCards.length })}</span>
-          <span>{t('collection.totalValue')} <strong style={{ color: 'var(--text-strong)' }}>{totalValues}</strong></span>
+          <strong>{t('collection.results', { count: displayCards.length })} · {t('collection.copies', { count: copies })}</strong>
+          {copies > 0 && <span>{t('collection.totalValue')} <strong>{totalValues || t('priceCheck.unavailable')}</strong>
+            {totalValues && unpriced > 0 && <> · {t('collection.unpriced', { count: unpriced })}</>}
+          </span>}
         </div>
       )}
 
@@ -752,65 +801,58 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
 
       {/* Bulk action bar */}
       {selectMode && (
-        <fieldset disabled={bulkPending} aria-busy={bulkPending} className="glass-panel collection-bulk-bar">
-          <span style={{ fontWeight: 800, color: 'var(--text-strong)' }}>{t('bulk.selected', { count: selectedIds.size })}</span>
+        <fieldset disabled={bulkPending || !hasCollection} aria-busy={bulkPending || loading} className="glass-panel collection-bulk-bar">
+          <strong role="status">
+            {t('bulk.selected', { count: selectedIds.size })}
+            {hiddenCount > 0 && hasCollection && <> · {t('bulk.selectionScope', { matching: matchingSelection.length, hidden: hiddenCount })}</>}
+          </strong>
           <button className="btn btn-secondary" onClick={clearSelection}>{t('bulk.clear')}</button>
+          {selectedIds.size > 0 && <button type="button" className="btn btn-secondary" aria-pressed={reviewing} onClick={() => {
+            if (!reviewing) clearAllFilters();
+            setReviewSelection(!reviewing);
+          }}>{t('bulk.review')}</button>}
+          {hiddenCount > 0 && hasCollection && <button className="btn btn-secondary" onClick={() => setSelectedIds(new Set(matchingSelection.map(item => item.entry_id)))}>{t('bulk.clearHidden')}</button>}
           <details className="collection-bulk-actions">
             <summary className="btn btn-secondary">{t('bulk.actions')}</summary>
             <div className="collection-bulk-options">
-          <button className="btn btn-secondary" onClick={() => setSelectedIds(new Set(filteredCollection.map(i => i.entry_id)))}>{t('collection.selectAllMatches', { count: filteredCollection.length })}</button>
-          <button className="btn btn-danger" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('delete', null, t('bulk.confirmDelete', { count: selectedIds.size }))}>{t('bulk.delete')}</button>
-          <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('trade', null)}>{t('bulk.markTrade')}</button>
-          <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('untrade', null)}>{t('bulk.untrade')}</button>
-          {subTab === 'collection' || subTab === 'unsorted' ? (
-            <>
-              <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'wishlist', null)}>{t('bulk.moveToWishlist')}</button>
-              <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'arena', null)}>{t('bulk.moveToArena')}</button>
-            </>
-          ) : subTab === 'graveyard' ? (
-            <>
-              <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'collection', null)}>{t('bulk.restoreToCollection')}</button>
-              <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'arena', null)}>{t('bulk.restoreToArena')}</button>
-            </>
-          ) : (
-            <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'collection', null)}>{t('bulk.moveToCollection')}</button>
-          )}
-          {subTab !== 'graveyard' && (
-            <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'graveyard', null)}>{t('bulk.archive')}</button>
-          )}
-          <div style={{ width: '1px', height: '22px', background: 'var(--border-glass)' }} />
-          <select className="select-control" value="" disabled={!selectedIds.size} onChange={(e) => { if (e.target.value) runBulk('condition', e.target.value); e.target.value = ''; }} style={{ fontSize: 'var(--text-sm)', maxWidth: '150px', padding: '0.3rem 0.4rem' }}>
-            <option value="">{t('bulk.setCondition')}</option>
-            {CONDITIONS.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <select className="select-control" value="" disabled={!selectedIds.size} onChange={(e) => { if (e.target.value) runBulk('printing', e.target.value); e.target.value = ''; }} style={{ fontSize: 'var(--text-sm)', maxWidth: '150px', padding: '0.3rem 0.4rem' }}>
-            <option value="">{t('bulk.setPrinting')}</option>
-            {getPrintings().map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </select>
-          <div style={{ width: '1px', height: '22px', background: 'var(--border-glass)' }} />
-          <PackPriceSplitter
-            entryIds={Array.from(selectedIds)}
-            showToast={showToast}
-            runBulk={runBulk}
-            pending={bulkPending}
-          />
-              <select className="select-control" value={bulkMoveTarget} onChange={(e) => setBulkMoveTarget(e.target.value)} style={{ fontSize: 'var(--text-sm)', maxWidth: '170px', padding: '0.3rem 0.4rem' }}>
-                <option value="">{t('bulk.moveToContainer')}</option>
-                <option value="unassign">{t('bulk.unassignedPile')}</option>
-                {locations.slice().sort((a, b) => a.name.localeCompare(b.name)).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
-              <button className="btn btn-primary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem' }} disabled={!bulkMoveTarget || !selectedIds.size} onClick={() => runBulk('move', bulkMoveTarget === 'unassign' ? null : bulkMoveTarget)}>{t('bulk.applyMove')}</button>
-          {subTab !== 'graveyard' && (
-            <>
-              <div style={{ width: '1px', height: '22px', background: 'var(--border-glass)' }} />
-              <AddToDeckSelect
-                onAdd={(id) => runBulk('add_to_deck', id)}
-                disabled={bulkPending || !selectedIds.size}
-                style={{ fontSize: 'var(--text-sm)', maxWidth: '160px', padding: '0.3rem 0.4rem' }}
-              />
-            </>
-          )}
-          <button className="btn btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '0.3rem 0.6rem', marginLeft: 'auto' }} onClick={exitSelectMode}>{t('bulk.done')}</button>
+              {!reviewing && <button className="btn btn-secondary" onClick={() => setSelectedIds(new Set(filteredCollection.map(i => i.entry_id)))}>{t('collection.selectAllMatches', { count: filteredCollection.length })}</button>}
+              <button className="btn btn-secondary" disabled={!selectedIds.size} onClick={() => runBulk('trade', null)}>{t('bulk.markTrade')}</button>
+              <button className="btn btn-secondary" disabled={!selectedIds.size} onClick={() => runBulk('untrade', null)}>{t('bulk.untrade')}</button>
+              {subTab === 'collection' || subTab === 'unsorted' ? (
+                <>
+                  <button className="btn btn-secondary" disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'wishlist')}>{t('bulk.moveToWishlist')}</button>
+                  <button className="btn btn-secondary" disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'arena')}>{t('bulk.moveToArena')}</button>
+                </>
+              ) : subTab === 'graveyard' ? (
+                <>
+                  <button className="btn btn-secondary" disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'collection')}>{t('bulk.restoreToCollection')}</button>
+                  <button className="btn btn-secondary" disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'arena')}>{t('bulk.restoreToArena')}</button>
+                </>
+              ) : (
+                <button className="btn btn-secondary" disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'collection')}>{t('bulk.moveToCollection')}</button>
+              )}
+              {subTab !== 'graveyard' && <button className="btn btn-secondary" disabled={!selectedIds.size} onClick={() => runBulk('list_type', 'graveyard')}>{t('bulk.archive')}</button>}
+              <div className="bulk-edits" key={selectedIds.size ? 'selected' : 'empty'}>
+                <BulkField label={t('card.condition')} count={selectedIds.size} onApply={value => runBulk('condition', value)}>
+                  {CONDITIONS.map(c => <option key={c} value={c}>{c}</option>)}
+                </BulkField>
+                <BulkField label={t('card.printing')} count={selectedIds.size} onApply={value => runBulk('printing', value)}>
+                  {getPrintings().map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </BulkField>
+                <div className="bulk-field">
+                  <label>{t('bulk.moveToContainer')}
+                    <select className="select-control" value={bulkMoveTarget} disabled={!selectedIds.size} onChange={e => setBulkMoveTarget(e.target.value)}>
+                      <option value="">—</option>
+                      <option value="unassign">{t('bulk.unassignedPile')}</option>
+                      {locations.slice().sort((a, b) => a.name.localeCompare(b.name)).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                    </select>
+                  </label>
+                  <button className="btn btn-secondary" disabled={!bulkMoveTarget || !selectedIds.size} onClick={() => runBulk('move', bulkMoveTarget === 'unassign' ? null : bulkMoveTarget)}>{t('bulk.applyMove')}</button>
+                </div>
+                <PackPriceSplitter entryIds={Array.from(selectedIds)} showToast={showToast} runBulk={runBulk} pending={bulkPending} />
+              </div>
+              {subTab !== 'graveyard' && <AddToDeckSelect onAdd={id => runBulk('add_to_deck', id)} disabled={bulkPending || !selectedIds.size} />}
+              <button className="btn btn-danger" disabled={!selectedIds.size} onClick={() => runBulk('delete', null, t('bulk.confirmDelete', { count: selectedIds.size }))}>{t('bulk.delete')}</button>
             </div>
           </details>
         </fieldset>
@@ -843,6 +885,7 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
                 style={{ cursor: 'pointer', touchAction: 'pan-y' }}
                 aria-label={pairedCardName(item)}
                 aria-describedby={[
+                  `${deckStatusId}-printing-${item.entry_id}`,
                   item.in_deck_qty > 0 || item.stack_entries?.some(entry => entry.in_deck_qty > 0) ? `${deckStatusId}-${item.entry_id}` : '',
                   item.missing || item.stack_entries?.some(entry => entry.missing) ? `${deckStatusId}-missing-${item.entry_id}` : '',
                 ].filter(Boolean).join(' ') || undefined}
@@ -871,12 +914,13 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
                   {(item.missing || item.stack_entries?.some(entry => entry.missing)) && (
                     <span id={`${deckStatusId}-missing-${item.entry_id}`} className="card-missing-status">{missingLabel(item)}</span>
                   )}
-                  <span className="tcg-card-meta tcg-card-set">
+                  <span id={`${deckStatusId}-printing-${item.entry_id}`} className="tcg-card-meta tcg-card-set">
                     <span>{item.set_name} • #{item.number}</span>
+                    <span className="sr-only">{finishLabel(item.printing, item.foil_treatment, t)} · {t('collection.copies', { count: item.quantity })}</span>
                   </span>
-                  <span className="tcg-card-meta" style={{ alignItems: 'baseline', flexWrap: 'nowrap' }}>
+                  <span className="tcg-card-meta" style={{ alignItems: 'baseline' }}>
                     <span className="collection-card-tag" style={getRarityBadgeStyle(item.rarity)}>{getRarityBadgeLabel(item.rarity)}</span>
-                    <span className="tcg-card-price" style={{ whiteSpace: 'nowrap' }}>{priceText(item.price_trend, item.price_currency)}</span>
+                    <span className="tcg-card-price">{marketPriceText(item.price_trend, item.price_currency, t)}</span>
                   </span>
                   <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.35rem', fontSize: 'var(--text-md)', color: 'var(--text-secondary)' }}>
                     <span>
@@ -885,7 +929,7 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
                         : item.condition}
                     </span>
                     {item.printing !== 'Normal' && (
-                      <span className="collection-card-tag collection-card-tag--foil" style={getPrintingBadgeStyle(item.printing, item.foil_treatment)}>{getPrintingBadgeLabel(item.printing, item.foil_treatment)}</span>
+                      <span className="collection-card-tag collection-card-tag--foil" style={getPrintingBadgeStyle(item.printing, item.foil_treatment)}>{finishLabel(item.printing, item.foil_treatment, t)}</span>
                     )}
                   </span>
                 </span>
@@ -910,66 +954,42 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
                   return (
                   <tr key={item.entry_id} style={selected ? { background: 'var(--surface-2)' } : undefined}>
                     <td>
-                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                        {selectMode && (
-                          <input
-                            type="checkbox"
-                            checked={selected}
-                            disabled={bulkPending}
-                            aria-label={pairedCardName(item)}
-                            onChange={() => toggleSelect(item.entry_id)}
-                            style={{ width: '18px', height: '18px', flexShrink: 0, cursor: 'pointer' }}
-                          />
-                        )}
-                        <button
-                          type="button"
-                          className="collection-card-trigger"
-                          aria-label={pairedCardName(item)}
-                          aria-pressed={selectMode ? selected : undefined}
-                          disabled={bulkPending}
-                          aria-haspopup={selectMode ? undefined : 'dialog'}
-                          onClick={(e) => activateCard(item, e)}
-                          {...pressHandlers(item.entry_id)}
-                          style={{ position: 'relative', width: '56px', height: '78px', flexShrink: 0, overflow: 'hidden', borderRadius: '4px', cursor: 'pointer', touchAction: 'pan-y', ...getCardRarityBorder(item.rarity) }}
-                        >
-                          <CardImage card={item} thumbnail loading="lazy" className="collection-row-thumbnail" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '4px' }} draggable={false} />
-                          {getFoilOverlayClass(item.printing) && (
-                            <span aria-hidden="true" className={`${getFoilOverlayClass(item.printing)} collection-foil-overlay`} style={{ borderRadius: '4px' }} />
-                          )}
-                        </button>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <button type="button" className="collection-card-trigger" disabled={bulkPending} aria-pressed={selectMode ? selected : undefined} aria-haspopup={selectMode ? undefined : 'dialog'} onClick={(e) => activateCard(item, e)} {...pressHandlers(item.entry_id)} style={{ display: 'block', maxWidth: '100%', fontWeight: 700, color: 'var(--text-strong)', fontSize: 'var(--text-md)', textAlign: 'left', cursor: 'pointer' }}>{pairedCardName(item)}</button>
-                          <div style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.3rem' }}>
-                            <span>{item.set_name} • #{item.number}</span>
-                            <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, ...getRarityBadgeStyle(item.rarity) }}>
-                              {getRarityBadgeLabel(item.rarity)}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)' }}>
-                            {item.printing} • {item.condition}
-                          </div>
+                      <button type="button" className="collection-card-trigger collection-row-trigger"
+                        aria-pressed={selectMode ? selected : undefined}
+                        disabled={bulkPending}
+                        aria-haspopup={selectMode ? undefined : 'dialog'}
+                        onClick={event => activateCard(item, event)}
+                        {...pressHandlers(item.entry_id)}>
+                        {selectMode && <span aria-hidden="true">{selected ? '☑' : '☐'}</span>}
+                        <span className="collection-row-art" style={getCardRarityBorder(item.rarity)}>
+                          <CardImage card={item} alt="" thumbnail loading="lazy" className="collection-row-thumbnail" style={{ width: '100%', height: '100%', objectFit: 'cover' }} draggable={false} />
+                          {getFoilOverlayClass(item.printing) && <span aria-hidden="true" className={`${getFoilOverlayClass(item.printing)} collection-foil-overlay`} />}
+                        </span>
+                        <span className="collection-row-details">
+                          <strong id={`${deckStatusId}-name-${item.entry_id}`}>{pairedCardName(item)}</strong>
+                          <span id={`${deckStatusId}-set-${item.entry_id}`}>{item.set_name} • #{item.number}</span>
+                          <span style={getRarityBadgeStyle(item.rarity)}>{getRarityBadgeLabel(item.rarity)}</span>
+                          <span>{finishLabel(item.printing, item.foil_treatment, t)} • {item.condition}</span>
                           <CardDeckStatus card={item} />
-                          {(item.missing || item.stack_entries?.some(entry => entry.missing)) && (
-                            <span className="card-missing-status">{missingLabel(item)}</span>
-                          )}
-                          {!selectMode && (
-                            <div style={{ display: 'flex', gap: '0.35rem', marginTop: '2px' }}>
-                              <button className="btn btn-secondary btn-icon-only" style={{ minWidth: '44px', minHeight: '44px' }} onClick={() => openEdit(item)} title={t('common.edit')} aria-label={t('common.edit')}>
+                          {(item.missing || item.stack_entries?.some(entry => entry.missing)) && <span className="card-missing-status">{missingLabel(item)}</span>}
+                        </span>
+                      </button>
+                      {!selectMode && (
+                        <div className="collection-row-actions">
+                              <button className="btn btn-secondary btn-icon-only" style={{ minWidth: '44px', minHeight: '44px' }} onClick={() => openEdit(item)} title={t('common.edit')} aria-label={t('common.edit')} aria-describedby={`${deckStatusId}-name-${item.entry_id} ${deckStatusId}-set-${item.entry_id}`}>
                                 <Edit2 size={16} />
                               </button>
-                              <button className="btn btn-danger btn-icon-only" style={{ minWidth: '44px', minHeight: '44px' }} onClick={() => item.stack_entries?.length > 1 ? activateCard(item) : handleDelete(item.entry_id, pairedCardName(item))} title={t('common.delete')} aria-label={t('common.delete')}>
+                              <button className="btn btn-danger btn-icon-only" style={{ minWidth: '44px', minHeight: '44px' }} onClick={() => item.stack_entries?.length > 1 ? activateCard(item) : handleDelete(item.entry_id, pairedCardName(item))} title={t('common.delete')} aria-label={t('common.delete')} aria-describedby={`${deckStatusId}-name-${item.entry_id} ${deckStatusId}-set-${item.entry_id}`}>
                                 <Trash2 size={16} />
                               </button>
-                            </div>
-                          )}
                         </div>
-                      </div>
+                      )}
                     </td>
                     <td style={{ textAlign: 'right', verticalAlign: 'top', paddingTop: '0.6rem' }}>
                       {item.quantity > 1 && (
                         <div style={{ fontWeight: 700, color: 'var(--text-strong)', fontSize: 'var(--text-sm)' }}>x{item.quantity}</div>
                       )}
-                      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-strong)', fontWeight: 600 }}>{priceText(item.price_trend, item.price_currency)}</div>
+                      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-strong)', fontWeight: 600 }}>{marketPriceText(item.price_trend, item.price_currency, t)}</div>
                     </td>
                   </tr>
                   );

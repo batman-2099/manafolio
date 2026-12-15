@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { BookOpen, List, Plus, Search } from 'lucide-react';
 import { useT } from '../utils/i18n';
 import { useReverseTokenPrompt } from '../utils/useReverseTokenPrompt';
@@ -8,7 +8,9 @@ import './DeckBuilder.css';
 export default function MtgDeckImport({ onAddSuccess, showToast, onChoose, navigationGuardRef }) {
   const { t } = useT();
   const { requestReverse, reversePrompt } = useReverseTokenPrompt();
+  const queryId = useId();
   const [query, setQuery] = useState('');
+  const tooShort = query.trim().length < 2;
   const [decks, setDecks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -71,7 +73,7 @@ export default function MtgDeckImport({ onAddSuccess, showToast, onChoose, navig
     const q = query.trim();
     setDecks([]);
     setSearched(false);
-    if (q.length < 2) return;
+    if (tooShort) return;
     setLoading(true);
     try {
       const response = await fetch(`/api/mtg-decks?q=${encodeURIComponent(q)}`, { signal: controller.signal });
@@ -172,7 +174,13 @@ export default function MtgDeckImport({ onAddSuccess, showToast, onChoose, navig
       </div>
       <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-md)', lineHeight: 1.5, marginBottom: 'var(--space-4)' }}>{t(onChoose ? 'mtgDeck.chooseHint' : 'mtgDeck.hint')}</p>
       <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+        <div className="form-group" style={{ flexBasis: '100%', marginBottom: 0 }}>
+          <label htmlFor={queryId}>{t('mtgDeck.placeholder')}</label>
+          <small id={`${queryId}-hint`} style={{ color: 'var(--text-secondary)' }}>{t('settings.newPasswordPlaceholder', { count: 2 })}</small>
+        </div>
         <input
+          id={queryId}
+          aria-describedby={`${queryId}-hint`}
           type="search"
           className="input-control"
           disabled={!!adding}
@@ -193,10 +201,9 @@ export default function MtgDeckImport({ onAddSuccess, showToast, onChoose, navig
               search();
             }
           }}
-          placeholder={t('mtgDeck.placeholder')}
           style={{ flex: 1, minWidth: '180px' }}
         />
-        <button type="button" className="btn btn-primary" onClick={search} disabled={!!adding || loading || query.trim().length < 2} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+        <button type="button" className="btn btn-primary" onClick={search} disabled={!!adding || loading || tooShort} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           <Search size={16} /> {loading ? t('common.loading') : t('mtgDeck.search')}
         </button>
       </div>

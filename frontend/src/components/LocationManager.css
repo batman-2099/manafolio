@@ -12,6 +12,26 @@
 .storage-gallery-card-info > strong { font-size: var(--text-lg); line-height: 1.3; }
 .storage-gallery-card-info .storage-card-quantity strong { display: block; font-size: var(--text-xl); font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .storage-workspace-main { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.storage-workspace-main > .page-title { overflow-wrap: anywhere; }
+.storage-workspace-main > .page-title:focus-visible, .storage-gallery-open:focus-visible { outline-offset: -2px; }
+.storage-card-search { position: relative; flex: 1 1 16rem; min-width: 0; }
+.storage-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.storage-compartment .row-flash .btn, .storage-row-actions .btn { padding: var(--space-1) var(--space-2); gap: var(--space-1); overflow-wrap: anywhere; }
+.storage-capacity { display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); color: var(--text-secondary); }
+.storage-capacity .input-control { width: 4.5rem; padding-inline: var(--space-1); }
+.storage-focused-card-info .select-control { width: auto; min-width: 0; max-width: 100%; }
+.storage-queue-entry { min-width: 0; font: inherit; color: inherit; text-align: start; }
+.storage-gallery-entry { position: relative; display: flex; flex-direction: column; align-items: center; width: 100%; min-width: 0; padding: var(--space-1); border: 1px solid var(--border-glass); border-radius: var(--radius-sm); background: var(--surface-1); font-family: var(--font-main); cursor: pointer; overflow-wrap: anywhere; }
+.storage-gallery-entry[aria-pressed="true"] { border-color: var(--accent-red); box-shadow: inset 0 0 0 1px var(--accent-red); background: var(--surface-2); }
+.storage-entry-art { position: relative; width: 100%; }
+.storage-entry-art img { display: block; width: 100%; aspect-ratio: 0.718; object-fit: contain; border-radius: 3px; }
+.storage-entry-art img + img { margin-top: var(--space-2); }
+.storage-selection-check { position: absolute; right: var(--space-1); bottom: var(--space-1); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--media-background); border: 2px solid var(--media-foreground); color: var(--text-on-accent); font-weight: 900; font-size: var(--text-sm); }
+.storage-gallery-entry[aria-pressed="true"] .storage-selection-check { background: var(--accent-red); }
+.storage-entry-name { margin-top: var(--space-1); color: var(--text-strong); font-size: var(--text-md); line-height: 1.3; }
+.storage-entry-verified, .storage-card-location { width: 100%; margin-top: var(--space-1); color: var(--text-secondary); font-size: var(--text-sm); }
+.storage-card-location { display: grid; grid-template-columns: minmax(0, 1fr); font-weight: 600; }
+.storage-card-location .storage-card-position { margin: 0; }
 .storage-workspace-main .storage-workspace-toolbar { display: grid; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border-glass); }
 .storage-workspace-identity { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); min-width: 0; }
 .storage-workspace-identity > select { flex: 1 1 240px; min-width: 0; }
@@ -49,6 +69,7 @@
 .shared-container-navigation { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 @media (max-width: 768px) {
   .storage-workspace-controls, .storage-workspace-controls .storage-page-nav { width: 100%; }
+  .storage-card-search { flex-basis: 100%; }
   .storage-workspace-controls .storage-page-nav select { flex: 1; }
   .storage-gallery-grid { grid-template-columns: minmax(0, 1fr); }
   .storage-gallery-open, .storage-unit-card { display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: stretch; }

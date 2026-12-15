@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { currencySymbol } from '../utils/formatPrice';
 import { useT } from '../utils/i18n';
 
 // Distribute a total price paid (a pack/deck) across a set of collection
@@ -7,6 +8,7 @@ import { useT } from '../utils/i18n';
 // just the total input + method picker for the collection bulk bar.
 export default function PackPriceSplitter({ entryIds, showToast, runBulk, pending = false }) {
   const { t } = useT();
+  const hintId = useId();
   const [total, setTotal] = useState('');
   const [method, setMethod] = useState('weighted');
   const [busy, setBusy] = useState(false);
@@ -27,28 +29,22 @@ export default function PackPriceSplitter({ entryIds, showToast, runBulk, pendin
   };
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-      <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>{t('split.totalPaid')} $</span>
-      <input
-        type="number" step="0.01" min="0" value={total}
-        disabled={pending || busy}
-        onChange={(e) => setTotal(e.target.value)}
-        placeholder="0.00"
-        onKeyDown={(e) => { if (e.key === 'Enter') apply(); }}
-        style={{ width: '5.5rem', fontSize: '0.72rem', padding: '0.3rem 0.4rem', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-glass)', borderRadius: 'var(--radius-sm)', color: 'var(--text-strong)' }}
-      />
-      <select
-        className="select-control" value={method} onChange={(e) => setMethod(e.target.value)}
-        disabled={pending || busy}
-        style={{ fontSize: '0.72rem', padding: '0.3rem 0.4rem', maxWidth: '130px' }}
-        title={t('split.methodHint')}
-      >
-        <option value="weighted">{t('split.byValue')}</option>
-        <option value="equal">{t('split.evenly')}</option>
-      </select>
-      <button className="btn btn-primary" style={{ fontSize: '0.72rem', padding: '0.3rem 0.6rem' }} disabled={pending || busy || !entryIds.length} onClick={apply}>
+    <form className="bulk-field" onSubmit={event => { event.preventDefault(); apply(); }}>
+      <label>{t('split.totalPaid')} ({currencySymbol()})
+        <input className="input-control" type="number" inputMode="decimal" step="0.01" min="0" value={total}
+          disabled={pending || busy} onChange={e => setTotal(e.target.value)} placeholder="0.00" required />
+      </label>
+      <label>{t('split.method')}
+        <select className="select-control" value={method} onChange={e => setMethod(e.target.value)}
+          disabled={pending || busy} aria-describedby={hintId}>
+          <option value="weighted">{t('split.byValue')}</option>
+          <option value="equal">{t('split.evenly')}</option>
+        </select>
+      </label>
+      <button className="btn btn-secondary" disabled={pending || busy || !entryIds.length}>
         {t('split.splitAcross', { count: entryIds.length })}
       </button>
-    </div>
+      <small id={hintId}>{t('split.methodHint')}</small>
+    </form>
   );
 }

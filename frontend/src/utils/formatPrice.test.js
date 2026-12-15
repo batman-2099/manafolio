@@ -6,6 +6,7 @@ import {
   setCurrency,
   currencySymbol,
   formatPrice,
+  marketPriceText,
   priceText,
 } from './formatPrice.js';
 
@@ -29,6 +30,15 @@ test('formatPrice: formats numbers and handles edge cases', () => {
   assert.equal(formatPrice(undefined), '0.00');
   assert.equal(formatPrice(''), '0.00');
   assert.equal(formatPrice('invalid'), '0.00');
+});
+
+test('unquoted market prices are distinct from zero purchase costs', () => {
+  const t = key => key === 'priceCheck.unavailable' ? 'Unavailable' : key;
+  for (const missing of [0, null, undefined, '', 'NaN', Infinity]) {
+    assert.equal(marketPriceText(missing, 'USD', t), 'Unavailable');
+  }
+  assert.equal(marketPriceText('0.25', 'EUR', t), '€0.25');
+  assert.equal(priceText(0, 'USD'), '$0.00');
 });
 
 test('currency configuration and defaults', () => {

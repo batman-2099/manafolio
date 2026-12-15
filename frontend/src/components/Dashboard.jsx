@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, AreaChart, Area, Text } from 'recharts';
 import { TrendingUp } from 'lucide-react';
 import { getCardDisplayName } from '../utils/langHelper';
-import { priceText, currencySymbol } from '../utils/formatPrice';
+import { priceText, marketPriceText, currencySymbol } from '../utils/formatPrice';
 import { getPrintingBadgeLabel, getPrintingBadgeStyle } from '../utils/cardPrinting';
 import { gameLabel } from '../utils/games';
 import { useT } from '../utils/i18n';
@@ -242,6 +242,12 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
   const quoteSymbol = mixedCurrencies ? '' : currencySymbol(quoteCurrency);
   const formatMoney = value => `${quoteSymbol}${money(value)}`;
   const formatDate = value => new Date(`${value}T00:00:00Z`).toLocaleDateString(locale, { timeZone: 'UTC' });
+  const cardAmount = card => (
+    <div className="dashboard-card-amount">
+      {marketPriceText(card.price_trend, card.price_currency, t)}
+      {card.price_trend > 0 && <span> {t('dash.each')}</span>}
+    </div>
+  );
 
   return (
     <div className="dashboard-page">
@@ -279,12 +285,12 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
         </div>
         <div className="dashboard-history-context">
           <span>{t(isArchive ? 'dash.archiveTimelineRange' : 'dash.timelineRange', { range: timePeriod.toUpperCase() })}</span>
-          {!change?.available ? (!historyError && !loadingHistory && <span>{t('dash.noPriceHistory')}</span>) : (
+          {change?.available ? (
             <span className={change.abs >= 0 ? 'positive' : 'negative'}>
               <TrendingUp aria-hidden="true" size={14} style={{ transform: change.abs >= 0 ? 'none' : 'rotate(180deg)' }} />
               {change.abs >= 0 ? '+' : ''}{priceText(change.abs, 'EUR')} ({change.abs >= 0 ? '+' : ''}{change.pct}%)
             </span>
-          )}
+          ) : historyData?.length >= 2 && <span>{t('dash.comparisonUnavailable')}</span>}
         </div>
         {isArchive && <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '1rem' }}>{t('dash.archiveTimelineNote')}</p>}
         {historyError ? (
@@ -300,19 +306,19 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
         )}
         <div className="chart-container" style={{ height: '240px', position: 'relative' }} aria-busy={loadingHistory}>
           {!historyData ? null : historyData.length < 2 ? (
-            !historyError && <div className="chart-empty">{t('dash.notEnoughHistory')}</div>
+            !historyError && !loadingHistory && <div className="chart-empty">{t(historyData.length ? 'dash.notEnoughHistory' : 'dash.noPriceHistory')}</div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={historyData} role="img" aria-labelledby="dashboard-timeline-title" margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                 <XAxis dataKey="date" tickFormatter={formatDate} stroke="var(--text-secondary)" style={{ fontSize: '0.875rem' }} />
                 <YAxis stroke="var(--text-secondary)" style={{ fontSize: '0.875rem' }} tickFormatter={(v) => `${quoteSymbol}${v}`} />
-                <Tooltip 
+                <Tooltip isAnimationActive={false}
                   contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)' }}
                   labelStyle={{ color: 'var(--text-primary)' }}
                   labelFormatter={formatDate}
                   formatter={v => [formatMoney(v), t(isArchive ? 'dash.archivedValue' : 'dash.portfolioValue')]}
                 />
-                <Area type="monotone" dataKey="value" stroke={valueColor} strokeWidth={2} fillOpacity={0.08} fill={valueColor} />
+                <Area isAnimationActive={false} type="monotone" dataKey="value" stroke={valueColor} strokeWidth={2} fillOpacity={0.08} fill={valueColor} />
               </AreaChart>
             </ResponsiveContainer>
           )}
@@ -324,9 +330,6 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
       <section className="dashboard-analytics view-section" aria-labelledby="dashboard-analytics-title">
         <h2 id="dashboard-analytics-title" className="section-heading">{t('dash.analytics')}</h2>
         <div className="dashboard-details">
-        {/* Card activity and set completion */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          
           {/* Recent Additions */}
           {recentAdditions.length > 0 && (
             <div className="dashboard-subsection view-section">
@@ -355,7 +358,7 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
                       </div>
                     </div>
                     <div className="dashboard-card-price">
-                      <div className="dashboard-card-amount">{priceText(card.price_trend, card.price_currency)}<span> {t('dash.each')}</span></div>
+                      {cardAmount(card)}
                       <div className="dashboard-card-meta">{card.quantity > 1 ? t('dash.qty', { qty: card.quantity }) : (card.added_at ? new Date(card.added_at).toLocaleDateString(locale) : '')}</div>
                     </div>
                   </button>
@@ -364,7 +367,7 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
             </div>
           )}
           {/* Top Valuable Cards */}
-          <div className="dashboard-subsection view-section">
+          <div className={`dashboard-subsection view-section${recentAdditions.length ? '' : ' dashboard-wide'}`}>
             <h3 className="section-heading">
               {t(isArchive ? 'dash.archiveTopValuable' : 'dash.topValuable')}
             </h3>
@@ -390,9 +393,11 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
                     </div>
                   </div>
                   <div className="dashboard-card-price">
-                    <div className="dashboard-card-amount">{priceText(card.price_trend, card.price_currency)}<span> {t('dash.each')}</span></div>
+                    {cardAmount(card)}
                     <div className="dashboard-card-meta">
-                      {card.quantity > 1 ? t('dash.qtyTotal', { qty: card.quantity, price: priceText(card.price_trend * card.quantity, card.price_currency) }) : t('dash.qty', { qty: 1 })}
+                      {card.quantity > 1 && card.price_trend > 0
+                        ? t('dash.qtyTotal', { qty: card.quantity, price: priceText(card.price_trend * card.quantity, card.price_currency) })
+                        : t('dash.qty', { qty: card.quantity })}
                     </div>
                   </div>
                 </button>
@@ -403,7 +408,7 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
 
           {/* Set Completion progress tracker */}
           {setProgress.length > 0 && (
-            <div className="dashboard-subsection view-section">
+            <div className="dashboard-subsection view-section dashboard-wide">
               <h3 className="section-heading">{t(isArchive ? 'dash.archiveSetProgress' : 'dash.setProgress')}</h3>
               <div className="set-progress-grid" style={{ marginTop: '1rem' }}>
                 {setProgress.map((set, idx) => (
@@ -421,12 +426,8 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
             </div>
           )}
 
-        </div>
-        {/* Collection breakdowns */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          
           {/* Card Value by Set Chart */}
-          <div className="dashboard-subsection view-section">
+          <div className="dashboard-subsection view-section dashboard-wide">
             <h3 id="dashboard-set-title" className="section-heading">{setTitle}</h3>
             <div className="chart-container dashboard-set-chart" style={{ height: Math.max(250, sets.length * 48) }} role="region" aria-labelledby="dashboard-set-title" tabIndex={0}>
               {sets.length === 0 ? (
@@ -446,12 +447,12 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
                       </g>
                     )}
                   />
-                  <Tooltip 
+                  <Tooltip isAnimationActive={false}
                     contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)' }}
                     labelStyle={{ color: 'var(--text-primary)' }}
                     formatter={v => [formatMoney(v), t('dash.value')]}
                   />
-                  <Bar dataKey="value" fill="var(--chart-series-1)" radius={[0, 4, 4, 0]} />
+                  <Bar isAnimationActive={false} dataKey="value" fill="var(--chart-series-1)" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
               </div>
@@ -460,7 +461,6 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
             {sets.length > 0 && <ChartDataTable titleId="dashboard-set-title" title={setTitle} category={t('sort.by.set')} rows={sets} series={[{ key: 'value', label: t('dash.value') }]} format={formatMoney} />}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.5rem' }}>
             {/* Color distribution columns */}
             <div className="dashboard-subsection view-section">
               <h3 id="dashboard-type-title" className="section-heading">{typeTitle}</h3>
@@ -473,12 +473,12 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
                   <BarChart data={typeChartData} role="img" aria-labelledby="dashboard-type-title" margin={{ top: 10, right: 15, left: 0, bottom: 5 }}>
                     <XAxis dataKey="name" stroke="var(--text-secondary)" tickLine={false} interval={0} style={{ fontSize: '0.8rem' }} />
                     <YAxis allowDecimals={false} domain={[0, 'auto']} stroke="var(--text-secondary)" width={45} />
-                    <Bar dataKey="value" maxBarSize={48} radius={[4, 4, 0, 0]}>
+                    <Bar isAnimationActive={false} dataKey="value" maxBarSize={48} radius={[4, 4, 0, 0]}>
                       {typeChartData.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Bar>
-                    <Tooltip 
+                    <Tooltip isAnimationActive={false}
                       contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)' }}
                       itemStyle={{ color: 'var(--text-strong)' }}
                       labelStyle={{ color: 'var(--text-strong)' }}
@@ -504,12 +504,12 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
                   <BarChart data={rarityChartData} role="img" aria-labelledby="dashboard-rarity-title" margin={{ top: 10, right: 15, left: 0, bottom: 5 }}>
                     <XAxis dataKey="name" stroke="var(--text-secondary)" tickLine={false} interval={0} style={{ fontSize: '0.8rem' }} />
                     <YAxis allowDecimals={false} domain={[0, 'auto']} stroke="var(--text-secondary)" width={45} />
-                    <Bar dataKey="value" maxBarSize={48} radius={[4, 4, 0, 0]}>
+                    <Bar isAnimationActive={false} dataKey="value" maxBarSize={48} radius={[4, 4, 0, 0]}>
                       {rarityChartData.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.fill} />
                       ))}
                     </Bar>
-                    <Tooltip 
+                    <Tooltip isAnimationActive={false}
                       contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)' }}
                       itemStyle={{ color: 'var(--text-strong)' }}
                       labelStyle={{ color: 'var(--text-strong)' }}
@@ -522,10 +522,7 @@ function Dashboard({ statsTrigger, onNavigate, onOpenDeck, setSelectedLocationId
               </div>
               {rarityChartData.length > 0 && <ChartDataTable titleId="dashboard-rarity-title" title={rarityTitle} category={t('sort.by.rarity')} rows={rarityChartData} series={[{ key: 'value', label: t('dash.cards') }]} />}
             </div>
-          </div>
         </div>
-
-      </div>
         <DashboardAnalytics analytics={stats.analytics} inventory={inventoryFilter} />
       </section>
 

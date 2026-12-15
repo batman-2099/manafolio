@@ -379,7 +379,7 @@ function AdminPanel({ user, showToast }) {
       {/* Header Info */}
       <div className="page-heading admin-heading">
         <div>
-          <h2 className="page-title">{t('admin.title')}</h2>
+          <h1 className="page-title">{t('admin.title')}</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-md)' }}>{t('admin.subtitle')}</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>

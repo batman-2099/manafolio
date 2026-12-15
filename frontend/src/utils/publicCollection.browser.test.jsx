@@ -103,11 +103,17 @@ export async function runCollectionPrintingRegressions() {
     { ...cards[0], entry_id: 12, quantity: 2, missing: 1 },
   );
   const requests = [];
+  const mutations = [];
+  const originalConfirm = window.confirm;
   let hold = false;
   let hydrated = false;
   const response = (data, status = 200) => ({ ok: status < 300, status, json: async () => data });
   window.fetch = async (url, options = {}) => {
     const parsed = new URL(url, location.origin);
+    if (parsed.pathname === '/api/collection/bulk') {
+      mutations.push(JSON.parse(options.body));
+      return response({}, mutations.length === 1 ? 409 : 200);
+    }
     if (parsed.pathname === '/api/collection') {
       let data = parsed.searchParams.get('list_type') === 'graveyard'
         ? [{ ...cards[4], name: 'Archived retro' }]
@@ -148,7 +154,9 @@ export async function runCollectionPrintingRegressions() {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     localStorage.setItem('manafolio_ui_lang', 'en');
     localStorage.setItem('collection_default_view', 'gallery');
-    await act(async () => root.render(<I18nProvider><CollectionList statsTrigger={0} /></I18nProvider>));
+    await act(async () => root.render(<I18nProvider><CollectionList statsTrigger={0} showToast={() => {}} /></I18nProvider>));
+    assert(host.textContent.includes('11 results · 13 copies'), 'stacking changes results but never owned copy counts');
+    assert(host.querySelector('.tcg-card-price').textContent === en['priceCheck.unavailable'], 'an unavailable quote is not a free card');
     assert(requests.length === 1 && !requests[0].params.has('include_treatments') && requests[0].params.get('list_type') === 'collection', 'ordinary collection reads do not hydrate metadata');
     for (const card of host.querySelectorAll('.card-grid .tcg-card')) {
       const missing = ['Missing treatment', 'Treatment regular'].includes(card.getAttribute('aria-label'));
@@ -167,6 +175,41 @@ export async function runCollectionPrintingRegressions() {
     assert(host.querySelectorAll('.stored-entry-choices button').length === 2, 'the chooser exposes both stack members');
     await click(button('common.cancel', host.querySelector('dialog[open]')));
     await click(host.querySelector(`button[title="${en['collection.galleryView']}"]`));
+    await click(button('collection.select'));
+    await click(host.querySelector('.tcg-card[aria-label="Overlapping art"]'));
+    const search = host.querySelector('#collection-search');
+    await change(search, 'no such card');
+    const bulk = host.querySelector('.collection-bulk-bar');
+    assert(bulk.textContent.includes('0 matching · 1 hidden'), 'a selection filtered to zero results remains explicit');
+    await click(button('bulk.review'));
+    expectNames(['Overlapping art']);
+    await click(button('bulk.review'));
+    await change(search, 'Foil regular');
+    await click(host.querySelector('.tcg-card'));
+    await click(bulk.querySelector('summary'));
+    const [condition, printing] = bulk.querySelectorAll('.bulk-field select');
+    await change(condition, 'Damaged');
+    await change(printing, 'foil:etched');
+    assert(!mutations.length, 'choosing metadata must not submit');
+    let prompt;
+    window.confirm = text => { prompt = text; return false; };
+    const apply = printing.closest('.bulk-field').querySelector('button');
+    await click(apply);
+    assert(prompt.includes('2 selected') && prompt.includes('1 hidden') && !mutations.length, 'hidden entries require informed confirmation');
+    await click(button('bulk.clearHidden'));
+    await click(apply);
+    assert(mutations.length === 1 && mutations[0].entry_ids.join() === '8' && mutations[0].foil_treatment === 'etched', 'explicit Apply targets only retained entries');
+    assert(printing.value === 'foil:etched' && !apply.disabled, 'failed metadata change remains staged for retry');
+    await click(apply);
+    assert(mutations.length === 2 && [...bulk.querySelectorAll('.bulk-field select')].slice(0, 2).every(field => field.value === '' && field.disabled), 'successful retry clears staged edits for the next selection');
+    await click(button('bulk.done'));
+    await change(search, '');
+    await openFilters();
+    await act(async () => {
+      option('Foil').focus();
+      filterDialog().querySelector('#collection-min-price').focus();
+    });
+    assert(!group() && filterDialog(), 'leaving the dropdown closes it without dismissing the dialog');
     await openFilters();
     await toggle('Foil');
     expectNames(['Foil regular', 'Foil showcase']);
@@ -256,6 +299,7 @@ export async function runCollectionPrintingRegressions() {
     await act(async () => root.unmount());
     host.remove();
     window.fetch = saved.fetch;
+    window.confirm = originalConfirm;
     globalThis.IS_REACT_ACT_ENVIRONMENT = saved.act;
     document.documentElement.lang = saved.lang;
     for (const [key, value] of storage) {

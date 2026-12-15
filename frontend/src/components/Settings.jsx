@@ -513,7 +513,7 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
     <div ref={revealRef} className="settings-page">
       <header className="page-heading">
         <div>
-          <h2 className="page-title">{t('settings.title')}</h2>
+          <h1 className="page-title">{t('settings.title')}</h1>
           <p style={{ color: 'var(--text-secondary)', margin: '0.5rem 0 0' }}>{t('settings.subtitle')}</p>
         </div>
       </header>
@@ -1069,7 +1069,7 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
               {[
                 ['collection', collectionDefaultView, setCollectionDefaultView, 'collection_default_view', [['gallery', t('collection.galleryView')], ['list', t('collection.listView')]]],
-                ['storage', storageDefaultView, setStorageDefaultView, 'storage_default_view', [['layout', t('loc.gridView')], ['list', t('loc.detailView')]]],
+                ['storage', storageDefaultView, setStorageDefaultView, 'storage_default_view', [['layout', t('loc.physicalLayout')], ['list', t('loc.cardGallery')]]],
                 ['deck', deckDefaultView, setDeckDefaultView, 'deck_default_view', [['list', t('deck.tableView')], ['grid', t('deck.gridView')]]]
               ].map(([key, value, setValue, storageKey, options]) => (
                 <div key={key}>

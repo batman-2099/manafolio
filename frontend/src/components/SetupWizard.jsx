@@ -377,7 +377,7 @@ export default function SetupWizard({ user, onClose }) {
       {(modelsStatus === 'loading' || catalogsStatus === 'loading') && <p role="status" style={body}>{t('common.loading')}</p>}
       {(modelsStatus === 'error' || catalogsStatus === 'error') && (
         <div>
-          <p role="alert" style={{ ...body, color: 'var(--accent-red)' }}>{t('setup.scan.loadError')}</p>
+          <p role="alert" style={{ ...body, color: 'var(--text-negative)' }}>{t('setup.scan.loadError')}</p>
           <button className="btn btn-secondary btn-sm" onClick={retryScanning}>{t('common.retry')}</button>
         </div>
       )}
@@ -464,7 +464,7 @@ export default function SetupWizard({ user, onClose }) {
         {locationsStatus === 'loading' && <p role="status" style={body}>{t('common.loading')}</p>}
         {locationsStatus === 'error' && (
           <div>
-            <p role="alert" style={{ ...body, color: 'var(--accent-red)' }}>{t('setup.storage.loadError')}</p>
+            <p role="alert" style={{ ...body, color: 'var(--text-negative)' }}>{t('setup.storage.loadError')}</p>
             <button className="btn btn-secondary btn-sm" onClick={() => loadLocations()}>{t('common.retry')}</button>
           </div>
         )}
@@ -595,12 +595,12 @@ export default function SetupWizard({ user, onClose }) {
 
         <fieldset disabled={finishing} ref={contentRef} className="setup-content">
           {content}
-          {actionError && <p role="alert" style={{ ...body, color: 'var(--accent-red)' }}>{actionError}</p>}
+          {actionError && <p role="alert" style={{ ...body, color: 'var(--text-negative)' }}>{actionError}</p>}
         </fieldset>
 
         {finishError && (
           <div>
-            <p role="alert" style={{ ...body, color: 'var(--accent-red)' }}>{t('setup.finishError')}</p>
+            <p role="alert" style={{ ...body, color: 'var(--text-negative)' }}>{t('setup.finishError')}</p>
             <button className="btn btn-secondary btn-sm" disabled={finishing} onClick={finish}>{t('common.retry')}</button>
           </div>
         )}

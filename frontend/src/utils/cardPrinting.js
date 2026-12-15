@@ -18,6 +18,14 @@ export function getPrintingBadgeLabel(printing, foilTreatment) {
   }
 }
 
+// Unlike a compact foil badge, a copy description must also identify nonfoil.
+export function finishLabel(printing, foilTreatment, t) {
+  if (printing === 'Normal') return t('priceCheck.normal');
+  if (printing === 'Etched') return t('offline.finish.etched');
+  if (printing !== 'Holofoil') return printing || t('offline.unknown');
+  return foilTreatment ? getPrintingBadgeLabel(printing, foilTreatment) : t('card.unspecifiedFoil');
+}
+
 // Badge background/text colors.
 export function getPrintingBadgeStyle(printing, foilTreatment) {
   switch (printing) {

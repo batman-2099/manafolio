@@ -63,8 +63,8 @@ export async function runUiPublicTradeRegressions() {
     const breakdown = dialog.querySelector('[aria-labelledby="shared-copies-title"]');
     assert(breakdown && breakdown.querySelectorAll('li').length === 2, 'stack exposes every original member');
     const rows = [...breakdown.querySelectorAll('li')].map(row => row.textContent);
-    assert(['2', 'Normal', 'Near Mint', 'English', 'Blue binder'].every(value => rows[0].includes(value)), 'first copy retains its quantity, finish, condition, language and location');
-    assert(['3', 'Holofoil', 'Played', 'German', 'Red box'].every(value => rows[1].includes(value)), 'second copy retains its distinct attributes');
+    assert(['2', en['priceCheck.normal'], 'Near Mint', 'English', 'Blue binder'].every(value => rows[0].includes(value)), 'first copy retains its quantity, finish, condition, language and location');
+    assert(['3', en['card.unspecifiedFoil'], 'Played', 'German', 'Red box'].every(value => rows[1].includes(value)), 'second copy distinguishes unspecified foil from nonfoil');
     assert(dialog.textContent.includes('x5') && dialog.textContent.includes(en['shared.mixed']), 'aggregate quantity and mixed summary are truthful');
     assert(!dialog.textContent.includes('987651') && !dialog.textContent.includes('987652'), 'public copy breakdown does not expose entry IDs');
     await closePublicModal();

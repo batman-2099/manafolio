@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { DndContext, DragOverlay, MouseSensor, useSensor, useSensors, useDraggable, useDroppable, pointerWithin } from '@dnd-kit/core';
-import { Plus, Minus, Trash2, X, Settings, RefreshCw, Lock, LayoutGrid, List, MousePointerClick, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Edit3, Download, Search, SlidersHorizontal, Layers, Check, ClipboardCheck } from 'lucide-react';
+import { Plus, Minus, Trash2, X, Settings, RefreshCw, Lock, BookOpen, Box, LayoutGrid, List, MousePointerClick, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Edit3, Download, Search, SlidersHorizontal, Layers, Check, ClipboardCheck } from 'lucide-react';
 import { sortCardsByOrder, COLOR_ORDER, colorCategory } from '../utils/cardSort';
 import { priceText } from '../utils/formatPrice';
-import { getFoilOverlayClass, getPrintingBadgeLabel, getPrintingBadgeStyle } from '../utils/cardPrinting';
+import { finishLabel, getFoilOverlayClass, getPrintingBadgeLabel, getPrintingBadgeStyle } from '../utils/cardPrinting';
 import { getCardRarityBorder, getRarityBadgeStyle, getRarityBadgeLabel } from '../utils/cardRarity';
 import CardInspectorModal from './CardInspectorModal';
 import AddToDeckSelect from './AddToDeckSelect';
@@ -64,7 +64,8 @@ const CONTAINER_LIST_SORTS = {
 function ActiveDraggable({ entryId, card, style, children, ...divProps }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: entryId, data: { card } });
   return (
-    <div
+    <button
+      type="button"
       ref={setNodeRef}
       style={{ ...style, cursor: 'grab', ...(isDragging ? { opacity: 0.4 } : {}) }}
       {...attributes}
@@ -72,12 +73,12 @@ function ActiveDraggable({ entryId, card, style, children, ...divProps }) {
       {...divProps}
     >
       {children}
-    </div>
+    </button>
   );
 }
 
 function DraggableCard({ enabled, entryId, card, children, ...divProps }) {
-  if (!enabled) return <div {...divProps}>{children}</div>;
+  if (!enabled) return <button type="button" {...divProps}>{children}</button>;
   return <ActiveDraggable entryId={entryId} card={card} {...divProps}>{children}</ActiveDraggable>;
 }
 
@@ -106,14 +107,14 @@ function UnsortedDropZone({ enabled, children }) {
 
 function ContainerImportReview({ report, onClose, onMove, movingItem, expanded, onExpandedChange }) {
   const { t } = useT();
-  const finishLabel = (printing) => printing === 'Any' ? t('loc.importAnyFinish') : printing === 'Normal' ? t('loc.importNormal') : printing === 'Holofoil' ? t('loc.importFoil') : printing;
+  const importFinish = (printing) => printing === 'Any' ? t('loc.importAnyFinish') : printing === 'Normal' ? t('loc.importNormal') : printing === 'Holofoil' ? t('loc.importFoil') : printing;
   const cellStyle = { padding: '0.6rem', verticalAlign: 'top', textAlign: 'left', borderBottom: '1px solid var(--border-glass)' };
 
   return (
     <dialog className="dialog-panel-spacing" ref={element => { if (element && !element.open) { element.showModal(); element.querySelector('h2').focus(); } }} onCancel={onClose} aria-labelledby="container-import-review-title" style={{ margin: 'auto', width: 'min(1000px, 94vw)', maxHeight: '90dvh', overflowY: 'auto', background: 'var(--bg-secondary)', color: 'var(--text-strong)', border: '1px solid var(--border-glass)', borderRadius: 'var(--radius-sm)' }}>
       <h2 id="container-import-review-title" tabIndex={-1} style={{ marginTop: 0 }}>{t('loc.importReview')}</h2>
       <p style={{ overflowWrap: 'anywhere' }}>{report.name}</p>
-      {report.error && <p role="alert" style={{ color: 'var(--accent-red)' }}>{report.error}</p>}
+      {report.error && <p role="alert" style={{ color: 'var(--text-negative)' }}>{report.error}</p>}
       <p aria-live="polite">{t('loc.importTotals', { requested: report.requested, moved: report.count, unmoved: report.missing })}</p>
       <details open={expanded} onToggle={event => onExpandedChange(event.currentTarget.open)}>
         <summary style={{ cursor: 'pointer', color: 'var(--text-strong)', marginTop: '0.75rem' }}>{t('loc.importFullSummary')}</summary>
@@ -130,13 +131,13 @@ function ContainerImportReview({ report, onClose, onMove, movingItem, expanded, 
               <tr key={item.card_id ? `${item.card_id}:${item.printing}` : `unresolved:${index}`}>
                 <th scope="row" style={{ ...cellStyle, minWidth: '160px', overflowWrap: 'anywhere' }}>
                   {item.name}
-                  <div style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>{item.set_code?.toUpperCase()} · #{item.collector_number} · {finishLabel(item.printing)}</div>
+                  <div style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>{item.set_code?.toUpperCase()} · #{item.collector_number} · {importFinish(item.printing)}</div>
                 </th>
                 <td style={cellStyle}>{item.requested}</td>
                 <td style={cellStyle}>
                   {item.moved}
                   {item.moved > 0 && item.moved_finishes.map(finish => (
-                    <div key={finish.printing} style={{ color: 'var(--text-secondary)' }}>{finish.quantity}× {finishLabel(finish.printing)}</div>
+                    <div key={finish.printing} style={{ color: 'var(--text-secondary)' }}>{finish.quantity}× {importFinish(finish.printing)}</div>
                   ))}
                 </td>
                 <td style={cellStyle}>{item.unmoved}</td>
@@ -148,7 +149,7 @@ function ContainerImportReview({ report, onClose, onMove, movingItem, expanded, 
                           <strong>{location.quantity}× {location.storage_unit_name && `${location.storage_unit_name} · `}{location.location_id == null ? t('loc.importUnsorted') : location.location_name}</strong>
                           <div style={{ color: 'var(--text-secondary)' }}>
                             {location.list_type === 'collection' ? t('dash.physical') : location.list_type === 'arena' ? t('collection.arena') : location.list_type === 'wishlist' ? t('collection.wishlist') : location.list_type === 'graveyard' ? t('collection.graveyard') : location.list_type}
-                            {' · '}{finishLabel(location.printing)}
+                            {' · '}{importFinish(location.printing)}
                             {!!location.missing && <> · {t('inspector.missing')}</>}
                             {item.printing !== 'Any' && location.printing !== item.printing && <> · {t('loc.importDifferentFinish')}</>}
                           </div>
@@ -164,7 +165,7 @@ function ContainerImportReview({ report, onClose, onMove, movingItem, expanded, 
                         type="button"
                         className="btn btn-secondary"
                         disabled={!!movingItem || !item.movable}
-                        aria-label={t('loc.importMoveCard', { name: item.name, finish: finishLabel(item.printing) })}
+                        aria-label={t('loc.importMoveCard', { name: item.name, finish: importFinish(item.printing) })}
                         aria-describedby={!item.movable ? `container-import-unmovable-${index}` : undefined}
                         onClick={() => onMove(item)}
                       >
@@ -185,6 +186,17 @@ function ContainerImportReview({ report, onClose, onMove, movingItem, expanded, 
       </div>
     </dialog>
   );
+}
+
+function slotSummary(occupied, t) {
+  const ranges = [];
+  for (const range of occupied.sort((a, b) => a[0] - b[0])) {
+    const previous = ranges.at(-1);
+    if (previous && range[0] <= previous[1] + 1) previous[1] = Math.max(previous[1], range[1]);
+    else ranges.push(range);
+  }
+  if (ranges.length === 1 && ranges[0][0] === ranges[0][1]) return t('loc.slotNumber', { n: ranges[0][0] });
+  return t('loc.slotRanges', { slots: ranges.map(([first, last]) => first === last ? first : `${first} - ${last}`).join(', ') });
 }
 
 function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId, setSelectedLocationId, focusEntryId, inventoryType = 'collection', onInventoryTypeChange, onOpenDeck }) {
@@ -218,6 +230,25 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
   const cardsReady = loadedCardsKey === cardsKey;
   const [setsList, setSetsList] = useState([]);
   const [showGallery, setShowGallery] = useState(true);
+  const galleryOrigin = useRef(null);
+  const openWorkspace = id => {
+    galleryOrigin.current = id ?? 'unsorted';
+    setActiveLocationId(id);
+    setShowGallery(false);
+  };
+  // Stable refs run when the destination mounts, not when its data refreshes.
+  const focusWorkspace = useCallback(title => {
+    if (!title || (focusEntryId && !galleryOrigin.current)) return;
+    title.focus({ preventScroll: true });
+    title.scrollIntoView({ block: 'start' });
+  }, [focusEntryId]);
+  const restoreGalleryFocus = useCallback(gallery => {
+    if (!gallery || !galleryOrigin.current) return;
+    const trigger = gallery.querySelector(`[data-open-location="${galleryOrigin.current}"]`) || gallery.querySelector('h1');
+    galleryOrigin.current = null;
+    trigger.focus({ preventScroll: true });
+    trigger.scrollIntoView({ block: 'nearest' });
+  }, []);
   const returnToGallery = () => {
     if (storage.bulkPending) return false;
     storage.exitSelectMode();
@@ -286,12 +317,16 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
   const coverChoices = useMemo(() => coverLocation?.isUnit ? unitCoverChoices : [...new Map(allCards
     .filter(card => card.location_id === coverLocation?.id && card.image_url)
     .map(card => [card.card_id, card])).values()], [allCards, coverLocation, unitCoverChoices]);
+  const typeName = useCallback(type => {
+    const key = containerTypeKey(type);
+    return key ? t(`container.type.${key}`) : type;
+  }, [t]);
   const galleryLocations = useMemo(() => locations
     .filter(location => unitFilter === 'all' || (unitFilter === 'none' ? location.storage_unit_id == null : location.storage_unit_id === Number(unitFilter)))
-    .filter(location => `${location.name} ${location.type}`.toLowerCase().includes(gallerySearch.toLowerCase()))
+    .filter(location => !gallerySearch || `${location.name} ${location.type} ${typeName(location.type)}`.toLowerCase().includes(gallerySearch.toLowerCase()))
     .sort((a, b) => gallerySort === 'qty-desc'
       ? (b.total_cards || 0) - (a.total_cards || 0) || a.name.localeCompare(b.name)
-      : a.name.localeCompare(b.name)), [locations, gallerySearch, gallerySort, unitFilter]);
+      : a.name.localeCompare(b.name)), [locations, gallerySearch, gallerySort, unitFilter, typeName]);
 
   useEffect(() => {
     fetch('/api/sets')
@@ -403,7 +438,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
   // arming and bulk actions (guard); a successful action exits select mode.
   const storage = useMultiSelect({
     showToast,
-    guard: () => selectedLoc?.locked ? 'Container is locked. Unlock it first to modify stored cards.' : null,
+    guard: () => selectedLoc?.locked ? t('loc.lockedSelectHint') : null,
     onChanged: () => { storage.exitSelectMode(); refreshAll(); onUpdate(); },
   });
 
@@ -471,7 +506,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
         const el = document.getElementById('recommended-spot');
         if (el) {
           if (isBinderType) {
-            el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+            el.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
           }
           el.classList.remove('flash-highlight');
           void el.offsetWidth;
@@ -683,7 +718,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       const tryScroll = () => {
         const el = document.getElementById(`card-${focusEntryId}`) || document.querySelector(`.focus-flash`);
         if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+          el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
         } else if (attempts < 15) {
           attempts++;
           setTimeout(tryScroll, 100);
@@ -780,7 +815,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
         setActiveLocationId(data.id);
         onUpdate();
       } else {
-        showToast(data.error || 'Failed to create container.', 'error');
+        showToast(data.error || t('loc.errCreate'), 'error');
       }
     } catch (err) {
       console.error(err);
@@ -967,7 +1002,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       const res = await fetch(`/api/compartments/${compartmentId}`, { method: 'DELETE' });
       const data = await res.json();
       if (res.ok) { showToast(t('loc.compartmentRemoved'), 'success'); await Promise.all([fetchCompartments(activeLocationId), fetchLocations()]); }
-      else showToast(data.error || 'Failed to remove compartment.', 'error');
+      else showToast(data.error || t('loc.errRemoveCompartment'), 'error');
     } catch (err) { console.error(err); showToast(t('loc.errRemoveCompartment'), 'error'); }
   };
 
@@ -996,7 +1031,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       const res = await fetch(`/api/locations/${selectedLoc.id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locked: next })
       });
-      if (res.ok) { showToast(next ? `"${selectedLoc.name}" locked — filing will skip it.` : `"${selectedLoc.name}" unlocked.`, 'success'); await fetchLocations(); }
+      if (res.ok) { showToast(t(next ? 'loc.containerLocked' : 'loc.containerUnlocked', { name: selectedLoc.name }), 'success'); await fetchLocations(); }
       else showToast(t('loc.errLock'), 'error');
     } catch (err) { console.error(err); showToast(t('loc.errLockGeneric'), 'error'); }
   };
@@ -1061,7 +1096,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       if (res.ok) { showToast(t('loc.cardMoved'), 'success'); await refreshAll(); }
       else {
         const errData = await res.json().catch(()=>({}));
-        showToast(errData.error || 'Failed to move card.', 'error');
+        showToast(errData.error || t('loc.errMove'), 'error');
       }
     } catch (err) { console.error(err); showToast(t('loc.errMove'), 'error'); }
   };
@@ -1096,7 +1131,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        showToast(body.swap_with ? 'Cards swapped.' : (data.placement?.label ? `Placed → ${data.placement.label}` : 'Card placed.'), 'success');
+        showToast(body.swap_with ? t('loc.cardsSwapped') : (data.placement?.label ? `${t('loc.placed')} → ${data.placement.label}` : t('loc.placed')), 'success');
         setPickedEntryId(null);
         await refreshAll(); onUpdate();
       } else {
@@ -1173,9 +1208,9 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     languages: Array.from(new Set(cardsInActiveLocation.map(card => card.language).filter(Boolean))).sort()
   }), [cardsInActiveLocation]);
 
+  const compartmentIndex = useMemo(() => new Map(compartments.map((compartment, index) => [compartment.id, index])), [compartments]);
   const containerListCards = useMemo(() => {
     const search = containerFilters.search.toLowerCase();
-    const compartmentIndex = new Map(compartments.map((compartment, index) => [compartment.id, index]));
     const cards = cardsInActiveLocation
       .filter(card =>
         (!search || [card.name, card.printed_name, card.reverse_name, card.reverse_printed_name, card.set_name, card.number].some(value => String(value || '').toLowerCase().includes(search)))
@@ -1195,7 +1230,36 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     return containerSortBy === 'storage'
       ? cards
       : sortCardsByOrder(cards, CONTAINER_LIST_SORTS[containerSortBy]);
-  }, [cardsInActiveLocation, compartments, containerFilters, containerSortBy]);
+  }, [cardsInActiveLocation, compartmentIndex, containerFilters, containerSortBy]);
+
+  const renderPositions = card => {
+    const labelOf = entry => compartments[compartmentIndex.get(entry.compartment_id)]?.display_label || entry.compartment_name;
+    const positionOf = (label, slot) => [label, slot != null ? t('loc.slotNumber', { n: slot }) : null].filter(Boolean).join(', ');
+    if (!card.stack_entries) {
+      const position = positionOf(labelOf(card), getSlotNumber(card));
+      return position && <span className="storage-card-position">{position}</span>;
+    }
+
+    // Slot numbering restarts on each page/row, even when the gallery combines copies.
+    const groups = new Map();
+    const positions = new Set();
+    for (const entry of card.stack_entries) {
+      const label = labelOf(entry);
+      const slot = getSlotNumber(entry);
+      if (!label && slot == null) continue;
+      positions.add(positionOf(label, slot));
+      const id = entry.compartment_id ?? label;
+      if (!groups.has(id)) groups.set(id, { label, occupied: [] });
+      if (slot != null) groups.get(id).occupied.push([slot, slot + (selectedLoc.allow_stacking ? 1 : (entry.quantity || 1)) - 1]);
+    }
+    const title = [...positions].join('; ');
+    return Array.from(groups, ([id, { label, occupied }]) => (
+      <span key={id} className="storage-card-location" title={title}>
+        {label && <span>{label}</span>}
+        {occupied.length > 0 && <span className="storage-card-position storage-card-position--stacked" title={title}>{slotSummary(occupied, t)}</span>}
+      </span>
+    ));
+  };
 
   const processedContainerListCards = useMemo(() => {
     if (!stackContainerCards) return containerListCards;
@@ -1234,7 +1298,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       const categories = containerSortBy === 'storage' ? getSortCategories(card, selectedLoc?.sort_order, setsList) : [];
       const label = containerSortBy === 'storage'
         ? categories.map(category => category.label).join(' / ') || null
-        : field ? getSortCategories(card, [{ by: field, divider: true }])[0]?.label || 'Other' : null;
+        : field ? getSortCategories(card, [{ by: field, divider: true }])[0]?.label || t('container.type.misc') : null;
       const section = sections.at(-1);
       if (!section || section.label !== label || categories.some((category, index) => category.label !== section.categories[index]?.label)) {
         sections.push({ label, categories, cards: [card] });
@@ -1272,7 +1336,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       });
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
-        showToast(data.evicted ? `Row rules updated. ${data.evicted} card${data.evicted === 1 ? '' : 's'} moved to Unsorted.` : 'Row rules updated.', 'success');
+        showToast(data.evicted ? `${t('loc.rulesUpdated')} ${t('loc.movedToUnsortedCount', { count: data.evicted })}` : t('loc.rulesUpdated'), 'success');
         setRulesComp(null);
         await refreshAll();
         onUpdate();
@@ -1293,7 +1357,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       });
       const data = await res.json();
       if (res.ok) { showToast(data.message, 'success'); await refreshAll(); onUpdate(); }
-      else showToast(data.error || 'Failed to file batch.', 'error');
+      else showToast(data.error || t('loc.errFileBatch'), 'error');
     } catch (err) { console.error(err); showToast(t('loc.errFileBatch'), 'error'); }
   };
 
@@ -1354,7 +1418,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     const tryScroll = () => {
       const el = document.getElementById('recommended-spot');
       if (el) {
-        if (isBinderType) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        if (isBinderType) el.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
         el.click(); // Rotates coverflow in Box view
         el.classList.remove('flash-highlight');
         void el.offsetWidth;
@@ -1464,7 +1528,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
 
       await refreshAll();
       onUpdate();
-      showToast(data.evicted ? `Container updated. ${data.evicted} card${data.evicted === 1 ? '' : 's'} moved to Unsorted.` : 'Container updated.', 'success');
+      showToast(data.evicted ? `${t('loc.containerUpdated')} ${t('loc.movedToUnsortedCount', { count: data.evicted })}` : t('loc.containerUpdated'), 'success');
       setShowRulesModal(false);
       if (sortChanged && newSort !== 'custom' && (selectedLoc.occupied_slots ?? selectedLoc.total_cards ?? 0) > 0) {
         if (window.confirm(t('loc.confirmResortAfterChange'))) startResort(true);
@@ -1617,7 +1681,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                 
                 <div style={{ textAlign: 'center' }}>
                   <strong style={{ fontSize: '1rem', display: 'block' }}>{displayName(filingQueue[filingIndex].entry)}</strong>
-                  <span style={{ fontSize: 'max(0.75rem, var(--unsorted-text-min, 0rem))', color: 'var(--text-secondary)' }}>{filingQueue[filingIndex].entry.set_name} • {filingQueue[filingIndex].entry.printing}</span>
+                  <span style={{ fontSize: 'max(0.75rem, var(--unsorted-text-min, 0rem))', color: 'var(--text-secondary)' }}>{filingQueue[filingIndex].entry.set_name} • {finishLabel(filingQueue[filingIndex].entry.printing, filingQueue[filingIndex].entry.foil_treatment, t)}</span>
                 </div>
                 
                 {(() => {
@@ -1681,9 +1745,9 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
           </div>
   );
   if (showGallery) return (
-    <section className="storage-gallery">
+    <section className="storage-gallery" ref={restoreGalleryFocus}>
       <header className="page-heading" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <h2 className="page-title">{t('nav.storage')}</h2>
+        <h1 className="page-title" tabIndex={-1}>{t('nav.storage')}</h1>
         <div className="storage-create-actions">
         <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
           <Plus size={16} aria-hidden="true" /> {t('loc.createContainer')}
@@ -1704,7 +1768,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
         {[['all', t('storageUnit.all')], ['none', t('storageUnit.none')], ['units', t('storageUnit.title')]].map(([value, label]) => <button key={value} ref={value === 'none' ? ungroupedButton : undefined} type="button" className={`btn ${unitFilter === value ? 'btn-primary' : 'btn-secondary'}`} aria-current={unitFilter === value ? 'page' : undefined} onClick={() => { setUnitFilter(value); setGallerySearch(''); }}>{label}</button>)}
         {selectedUnit && <strong style={{ overflowWrap: 'anywhere' }}>{selectedUnit.name}</strong>}
         </div>
-        <button type="button" className="btn btn-secondary" onClick={() => { setActiveLocationId(null); setShowGallery(false); }}>{t('bulk.unassignedPile')}</button>
+        <button type="button" className="btn btn-secondary" data-open-location="unsorted" onClick={() => openWorkspace(null)}>{t('bulk.unassignedPile')}</button>
       </nav>
       {unitsFeedback}
       {unitFilter === 'units' && !unitsLoading && !unitsError && <>
@@ -1754,11 +1818,11 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       <div className="storage-gallery-grid">
         {galleryLocations.map(location => (
           <div key={location.id} className="glass-panel storage-gallery-card">
-          <button className="storage-gallery-open" onClick={() => setActiveLocationId(location.id)}>
+          <button className="storage-gallery-open" data-open-location={location.id} onClick={() => openWorkspace(location.id)}>
             <GalleryCover cover={location.cover} />
             <div className="storage-gallery-card-info">
               <strong style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflowWrap: 'anywhere' }}>{!!location.locked && <Lock size={14} />}{location.name}</strong>
-              <span style={{ gridColumn: 1, color: 'var(--text-secondary)', fontSize: '0.8rem' }}>{location.type}</span>
+              <span style={{ gridColumn: 1, color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>{typeName(location.type)}</span>
               {location.storage_unit_name && <span style={{ gridColumn: 1, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{location.storage_unit_name}</span>}
               {!!location.mana_symbols?.length && (
                 <span style={{ gridColumn: 1, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.3rem', marginTop: '0.5rem' }}>
@@ -1838,7 +1902,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                 {MTG_FORMATS.map(format => <option key={format} value={format}>{format}</option>)}
               </select>
             </div>
-            {containerDeckError && <p role="alert" style={{ color: 'var(--accent-red)' }}>{containerDeckError}</p>}
+            {containerDeckError && <p role="alert" style={{ color: 'var(--text-negative)' }}>{containerDeckError}</p>}
             <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1rem' }}>
               <button type="button" className="btn btn-secondary" disabled={creatingContainerDeck} onClick={closeContainerDeck}>{t('common.cancel')}</button>
               <button type="submit" className="btn btn-primary" disabled={creatingContainerDeck || !containerDeckDraft.name.trim()}>{t(creatingContainerDeck ? 'container.creating' : 'deck.createDeck')}</button>
@@ -1876,7 +1940,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
           <form onSubmit={event => { event.preventDefault(); saveCompartmentRules(); }} className="glass-panel dialog-panel-spacing" style={{ width: '480px', maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.75rem', background: 'var(--bg-secondary)' }} onClick={(e) => e.stopPropagation()}>
             <h3 id="compartment-rules-title" style={{ margin: 0 }}>{rulesComp.display_label}: {t('compartment.accepts')}</h3>
             <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', margin: 0 }}>
-              Rules controlling which cards may be filed into this {isBinderType ? 'page' : 'row'}. No rules = accepts anything the container allows.
+              {t('loc.rulesHint')}
             </p>
             <FilterBuilder value={compRuleDraft} onChange={setCompRuleDraft} setsList={setsList} fieldOptions={filterFieldOptions} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -1892,7 +1956,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
           <div className="glass-panel dialog-panel-spacing" style={{ width: '400px', maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: '1rem', background: 'var(--bg-secondary)' }}>
             <h3 id="capacity-sync-title" style={{ margin: 0 }}>{t('loc.syncCapacity')}</h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: 0 }}>
-              Do you want to apply the capacity <strong>{capacityUpdatePending.capacity}</strong> to ALL compartments in this container, or just this specific one?
+              {t('loc.syncCapacityPrompt', { capacity: capacityUpdatePending.capacity })}
             </p>
             {capacityError && <p role="alert">{capacityError}</p>}
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
@@ -2040,6 +2104,9 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
           (the recommended slot blinks in it); the compact filing bar is pinned
           at the bottom of the screen. */}
       <div className="storage-workspace-main">
+        <h1 className="page-title" key={activeLocationId} ref={focusWorkspace} tabIndex={-1}>
+          {selectedLoc?.name || t(activeLocationId ? 'loc.paneContainer' : 'bulk.unassignedPile')}
+        </h1>
         {locationsFeedback}
         {unitsFeedback}
         <div className="view-toolbar storage-workspace-toolbar">
@@ -2055,7 +2122,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
               style={{ fontSize: '1rem', fontWeight: 'bold', maxWidth: '100%' }}
             >
               <option value="" disabled>{t('loc.selectContainer')}</option>
-              {locations.slice().sort((a, b) => a.name.localeCompare(b.name)).map(loc => <option key={loc.id} value={loc.id}>{loc.locked ? `${t('compartment.locked')}: ` : ''}{loc.storage_unit_name && `${loc.storage_unit_name} · `}{loc.name} ({loc.type})</option>)}
+              {locations.slice().sort((a, b) => a.name.localeCompare(b.name)).map(loc => <option key={loc.id} value={loc.id}>{loc.locked ? `${t('compartment.locked')}: ` : ''}{loc.storage_unit_name && `${loc.storage_unit_name} · `}{loc.name} ({typeName(loc.type)})</option>)}
             </select>
             {selectedLoc && (
               <div className="storage-container-summary">
@@ -2070,8 +2137,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
               </div>
             )}
             {selectedLoc && !!selectedLoc.locked && (
-              <button type="button" onClick={handleToggleContainerLock} title={t('loc.lockedBadgeHint')} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.62rem', fontWeight: 800, padding: '0.15rem 0.45rem', borderRadius: '999px', cursor: 'pointer', background: 'var(--surface-2)', border: '1px solid var(--accent-yellow)', color: 'var(--accent-yellow)' }}>
-                <Lock size={11} /> Locked
+              <button type="button" className="btn btn-secondary" onClick={handleToggleContainerLock} title={t('loc.lockedBadgeHint')} style={{ borderColor: 'var(--accent-yellow)', color: 'var(--accent-yellow)' }}>
+                <Lock size={14} aria-hidden="true" /> {t('compartment.locked')}
               </button>
             )}
           </div>
@@ -2139,18 +2206,22 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                   className={`btn btn-icon-only ${containerViewMode === 'layout' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setContainerViewMode('layout')}
                   style={{ borderRadius: 'var(--radius-sm)', padding: '0.25rem 0.35rem', width: '28px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                  title={t('loc.gridView')}
+                  title={t('loc.physicalLayout')}
+                  aria-label={t('loc.physicalLayout')}
+                  aria-pressed={containerViewMode === 'layout'}
                 >
-                  <List size={13} />
+                  {isBinderType ? <BookOpen size={16} aria-hidden="true" /> : <Box size={16} aria-hidden="true" />}
                 </button>
                 <button
                   type="button"
                   className={`btn btn-icon-only ${containerViewMode === 'list' ? 'btn-primary' : 'btn-secondary'}`}
                   onClick={() => setContainerViewMode('list')}
                   style={{ borderRadius: 'var(--radius-sm)', padding: '0.25rem 0.35rem', width: '28px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                  title={t('loc.detailView')}
+                  title={t('loc.cardGallery')}
+                  aria-label={t('loc.cardGallery')}
+                  aria-pressed={containerViewMode === 'list'}
                 >
-                  <LayoutGrid size={13} />
+                  <LayoutGrid size={16} aria-hidden="true" />
                 </button>
               </div>
             )}
@@ -2186,7 +2257,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                 className={`btn ${storage.selectMode ? 'btn-primary' : 'btn-secondary'}`}
                 disabled={storage.bulkPending || !!selectedLoc.locked}
                 onClick={() => (storage.selectMode ? storage.exitSelectMode() : storage.setSelectMode(true))}
-                style={{ fontSize: '0.7rem', padding: '0.3rem 0.6rem' }}
+                aria-pressed={storage.selectMode}
                 title={t(selectedLoc.locked ? 'loc.lockedSelectHint' : 'loc.selectHint')}
               >
                 {t(storage.selectMode ? 'bulk.done' : 'collection.select')}
@@ -2198,7 +2269,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                 className={`btn ${moveMode ? 'btn-primary' : 'btn-secondary'}`}
                 disabled={!!selectedLoc.locked}
                 onClick={() => { setMoveMode(m => !m); setPickedEntryId(null); }}
-                style={{ fontSize: '0.7rem', padding: '0.3rem 0.6rem' }}
+                aria-pressed={moveMode}
                 title={t(selectedLoc.locked ? 'loc.lockedArrangeHint' : 'loc.arrangeHint')}
               >
                 {t(moveMode ? 'loc.doneArranging' : 'loc.arrange')}
@@ -2291,8 +2362,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                   >
                     <Trash2 size={14} /> {t(isBinderType ? 'loc.removeLastPage' : 'loc.removeLastCompartment')}
                   </button>,
-                  <button key="Re-sort Container" className="kebab-item" onClick={() => { setShowKebabMenu(false); startResort(false, true); }} disabled={!!selectedLoc.locked || (selectedLoc.occupied_slots ?? selectedLoc.total_cards ?? 0) === 0}>
-                    <RefreshCw size={14} /> Re-sort Container
+                  <button key={t('loc.resortContainer')} className="kebab-item" onClick={() => { setShowKebabMenu(false); startResort(false, true); }} disabled={!!selectedLoc.locked || (selectedLoc.occupied_slots ?? selectedLoc.total_cards ?? 0) === 0}>
+                    <RefreshCw size={14} /> {t('loc.resortContainer')}
                   </button>,
                   <button key={t(selectedLoc.locked ? 'loc.unlockContainer' : 'loc.lockContainer')} className="kebab-item" onClick={() => { setShowKebabMenu(false); handleToggleContainerLock(); }} title={t('loc.lockKebabHint')}>
                     <Lock size={14} /> {t(selectedLoc.locked ? 'loc.unlockContainer' : 'loc.lockContainer')}
@@ -2302,8 +2373,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                     onClick={() => { setShowKebabMenu(false); handleTransferContainer(); }}>
                     <RefreshCw size={14} /> {t(isArchive ? 'loc.restoreContainer' : 'loc.archiveContainer')}
                   </button>,
-                  <button key="Delete Container" className="kebab-item" disabled={!!selectedLoc.locked} onClick={() => { setShowKebabMenu(false); handleDeleteLocation(selectedLoc.id, selectedLoc.name); }} style={{ color: 'var(--accent-red)' }}>
-                    <Trash2 size={14} /> Delete Container
+                  <button key={t('loc.deleteContainer')} className="kebab-item" disabled={!!selectedLoc.locked} onClick={() => { setShowKebabMenu(false); handleDeleteLocation(selectedLoc.id, selectedLoc.name); }} style={{ color: 'var(--accent-red)' }}>
+                    <Trash2 size={14} /> {t('loc.deleteContainer')}
                   </button>
                   ] : [])
                   ].sort((a, b) => a.key.localeCompare(b.key, locale))}
@@ -2316,8 +2387,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
 
         {storage.selectMode && (
           <fieldset disabled={storage.bulkPending} aria-busy={storage.bulkPending} className="glass-panel" style={{ minWidth: 0, margin: 0, padding: '0.6rem 0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', background: 'var(--surface-2)' }}>
-            <span style={{ fontWeight: 800, color: 'var(--text-strong)', fontSize: '0.8rem' }}>{storage.selectedIds.size} selected</span>
-            <button className="btn btn-secondary" style={{ fontSize: '0.875rem', padding: '0.25rem 0.5rem' }} onClick={() => storage.setSelectedIds(new Set(selectableContainerCards.map(c => c.entry_id)))}>Select all ({selectableContainerCards.length})</button>
+            <span role="status" style={{ fontWeight: 800, color: 'var(--text-strong)', fontSize: 'var(--text-sm)' }}>{t('bulk.selectedCount', { count: storage.selectedIds.size })}</span>
+            <button className="btn btn-secondary" style={{ fontSize: '0.875rem', padding: '0.25rem 0.5rem' }} onClick={() => storage.setSelectedIds(new Set(selectableContainerCards.map(c => c.entry_id)))}>{t('bulk.selectAll', { count: selectableContainerCards.length })}</button>
             <button className="btn btn-secondary" style={{ fontSize: '0.875rem', padding: '0.25rem 0.5rem' }} onClick={() => storage.setSelectedIds(new Set())}>{t('bulk.clear')}</button>
             <div style={{ width: '1px', height: '20px', background: 'var(--border-glass)' }} />
             {!isArchive && (
@@ -2327,13 +2398,15 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
               style={{ fontSize: '0.875rem', padding: '0.25rem 0.4rem', maxWidth: '160px' }}
             />
             )}
+            <label className="control-label" htmlFor="storage-bulk-target">{t('loc.moveSelectedTo')}</label>
             <select
+              id="storage-bulk-target"
               className="select-control"
               value={storage.bulkMoveTarget}
               onChange={(e) => storage.setBulkMoveTarget(e.target.value)}
               style={{ fontSize: '0.875rem', padding: '0.25rem 0.4rem', minWidth: '150px' }}
             >
-              <option value="">{t('loc.moveSelectedTo')}</option>
+              <option value="">{t('loc.selectContainer')}</option>
               {locations.filter(location => location.id !== selectedLoc?.id).sort((a, b) => a.name.localeCompare(b.name)).map(location => (
                 <option key={location.id} value={location.id}>{location.name}</option>
               ))}
@@ -2415,7 +2488,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--accent-red)', padding: '0.5rem 0.7rem', borderRadius: 'var(--radius-sm)', fontSize: '0.72rem', color: 'var(--text-primary)' }}>
                 {pickedEntryId
                   ? t(isBinderType ? 'loc.arrangeStepPocket' : 'loc.arrangeStepSlot')
-                  : 'Tap a card here or in Unsorted to pick it up.'}
+                  : t('loc.arrangePick')}
               </div>
             )}
 
@@ -2434,7 +2507,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
             {containerViewMode === 'list' && (
               <div className="view-section" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 <div className="view-toolbar">
-                  <div style={{ position: 'relative', flex: 1 }}>
+                  <div className="storage-card-search">
                     <Search size={14} style={{ position: 'absolute', left: '0.55rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
                     <input className="input-control" aria-label={t('shared.search')} value={containerFilters.search} onChange={(e) => setContainerFilters(filters => ({ ...filters, search: e.target.value }))} placeholder={t('collection.searchPlaceholder')} style={{ width: '100%', paddingLeft: '2rem' }} />
                   </div>
@@ -2504,49 +2577,30 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                   const selected = storage.selectedIds.has(card.entry_id);
                   const foilQuantity = card.foil_quantity ?? (card.printing === 'Holofoil' ? card.quantity : 0);
                   const reverseImage = card.reverse_card_id || section.tokens ? reverseFace(card) : null;
-                  const occupiedRanges = [];
-                  const positions = [...new Set((card.stack_entries || [card]).map(entry => {
-                    const compartment = compartments.find(item => item.id === entry.compartment_id);
-                    const slot = getSlotNumber(entry);
-                    if (slot != null) {
-                      occupiedRanges.push([slot, slot + (selectedLoc.allow_stacking ? 1 : (entry.quantity || 1)) - 1]);
-                    }
-                    return [compartment?.display_label, slot != null ? t('loc.slotNumber', { n: slot }) : null].filter(Boolean).join(', ');
-                  }).filter(Boolean))];
-                  const ranges = [];
-                  for (const range of occupiedRanges.sort((a, b) => a[0] - b[0])) {
-                    const previous = ranges.at(-1);
-                    if (previous && range[0] <= previous[1] + 1) previous[1] = Math.max(previous[1], range[1]);
-                    else ranges.push(range);
-                  }
-                  const slotSummary = card.stack_entries && ranges.length
-                    ? ranges.length === 1 && ranges[0][0] === ranges[0][1]
-                      ? t('loc.slotNumber', { n: ranges[0][0] })
-                      : t('loc.slotRanges', { slots: ranges.map(([first, last]) => first === last ? first : `${first} - ${last}`).join(', ') })
-                    : null;
+                  const loading = card === containerListSections[0].cards[0] ? undefined : 'lazy';
                   return (
                     <button
                       key={card.entry_id}
                       type="button"
+                      className="storage-gallery-entry"
+                      aria-pressed={storage.selectMode ? selected : undefined}
                       data-missing={Boolean(card.missing || card.stack_entries?.some(entry => entry.missing))}
                       disabled={storage.bulkPending}
                       onClick={() => storage.selectMode ? storage.toggleSelect(card.entry_id) : setInspectorCard(card)}
-                      style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', padding: '0.25rem', border: selected ? '2px solid var(--accent-red)' : '1px solid var(--border-glass)', borderRadius: 'var(--radius-sm)', background: selected ? 'var(--surface-2)' : 'var(--surface-1)', cursor: 'pointer' }}
                     >
-                      <CardImage card={card} style={{ width: '100%', borderRadius: '3px' }} />
-                      {reverseImage && <CardImage card={reverseImage} style={{ width: '100%', borderRadius: '3px', marginTop: '0.5rem' }} />}
+                      <span className="storage-entry-art">
+                        <CardImage card={card} loading={loading} decoding="async" />
+                        {reverseImage && <CardImage card={reverseImage} loading={loading} decoding="async" />}
+                        {storage.selectMode && <span className="storage-selection-check" aria-hidden="true">{selected ? '✓' : ''}</span>}
+                      </span>
                       {card.quantity > 1 && (
                         <span style={{ position: 'absolute', top: '0.35rem', right: '0.35rem', padding: '0.25rem 0.5rem', borderRadius: '999px', background: 'var(--media-background)', color: 'var(--media-foreground)', fontSize: '1rem', fontWeight: 800 }}>
                           ×{card.quantity}
                         </span>
                       )}
-                      <span style={{ width: '100%', marginTop: '0.3rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-strong)', fontSize: '0.65rem', fontWeight: 700 }}>
-                        {displayName(card)}
-                      </span>
-                      {slotSummary
-                        ? <span className="storage-card-position storage-card-position--stacked" title={positions.join('; ')}>{slotSummary}</span>
-                        : positions.map(position => <span key={position} className="storage-card-position">{position}</span>)}
-                      <span style={{ width: '100%', marginTop: '0.25rem', color: 'var(--text-secondary)', fontSize: '0.875rem', overflowWrap: 'anywhere' }}>
+                      <strong className="storage-entry-name">{displayName(card)}</strong>
+                      {renderPositions(card)}
+                      <span className="storage-entry-verified">
                         {t('stocktake.lastVerified', { date: card.last_verified_at ? new Date(card.last_verified_at).toLocaleDateString(locale) : t('stocktake.never') })}
                       </span>
                       {(card.missing || card.stack_entries?.some(entry => entry.missing)) && (
@@ -2658,9 +2712,9 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                       const moveSelect = selectedLoc.sort_order === 'custom' && compartments.length > 1 ? (
                         <select
                           className="select-control"
+                          aria-label={t('compartment.moveTo')}
                           value=""
                           onChange={(e) => { if (e.target.value) handleMoveCard(activeCard.entry_id, parseInt(e.target.value, 10)); }}
-                          style={{ fontSize: '0.65rem', padding: '0.15rem 0.3rem', width: '110px', flexShrink: 0 }}
                         >
                           <option value="">{t('compartment.moveTo')}</option>
                           {compartments.filter(t => t.id !== activeCard.compartment_id).map(t => (
@@ -2680,7 +2734,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                 if (!activeComp) return null;
                 const activeCompIdx = compartments.findIndex(c => c.id === activeComp.id);
                 const activeCompRuleCount = Array.isArray(activeComp.assignedFilters) ? activeComp.assignedFilters.length : (activeComp.rule_config ? 1 : 0);
-                const activeAcceptsLabel = activeCompRuleCount > 0 ? `Rules (${activeCompRuleCount})` : 'Accepts All';
+                const activeAcceptsLabel = activeCompRuleCount > 0 ? t('compartment.acceptsCount', { count: activeCompRuleCount }) : t('compartment.accepts');
 
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -2713,7 +2767,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                         <span className="storage-capacity-warning">{t('loc.overLimit', { used: (activeComp.capacity_count ?? activeComp.count).toLocaleString(locale), capacity: activeComp.capacity.toLocaleString(locale) })}</span>
                       )}
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <div className="storage-row-actions">
                         <button
                           type="button"
                           className="btn btn-secondary"
@@ -2722,7 +2776,6 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                             if (newLabel !== null) handleRenameCompartment(activeComp.id, newLabel);
                           }}
                           title={t('loc.renameRow')}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.6rem', padding: '0.2rem 0.5rem' }}
                         >
                           <Edit3 size={11} /> {t('common.rename')}
                         </button>
@@ -2731,7 +2784,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                           className="btn btn-secondary"
                           onClick={() => openCompartmentRules(activeComp)}
                           title={t('compartment.acceptsHintRow')}
-                          style={{ fontSize: '0.6rem', padding: '0.2rem 0.5rem', ...(activeCompRuleCount > 0 ? { borderColor: 'var(--accent-red)', color: 'var(--text-strong)' } : {}) }}
+                          style={activeCompRuleCount > 0 ? { borderColor: 'var(--accent-red)', color: 'var(--text-strong)' } : undefined}
                         >
                           {activeAcceptsLabel}
                         </button>
@@ -2741,7 +2794,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                           onClick={() => handleToggleCompartmentLock(activeComp.id, !activeComp.locked)}
                           disabled={!!selectedLoc.locked}
                           title={t(selectedLoc.locked ? 'compartment.lockContainerRow' : activeComp.locked ? 'compartment.lockedHintRow' : 'compartment.lockHintRow')}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.6rem', padding: '0.2rem 0.5rem', opacity: selectedLoc.locked ? 0.5 : 1, ...((activeComp.locked || selectedLoc.locked) ? { borderColor: 'var(--accent-yellow)', color: 'var(--accent-yellow)' } : {}) }}
+                          style={activeComp.locked || selectedLoc.locked ? { borderColor: 'var(--accent-yellow)', color: 'var(--accent-yellow)' } : undefined}
                         >
                           <Lock size={12} /> {t(activeComp.locked ? 'compartment.locked' : 'compartment.lock')}
                         </button>
@@ -2795,6 +2848,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                 <button
                   type="button"
                   className={`btn ${unsortedSelectMode ? 'btn-primary' : 'btn-secondary'}`}
+                  aria-pressed={unsortedSelectMode}
                   onClick={() => (unsortedSelectMode ? exitUnsortedSelectMode() : setUnsortedSelectMode(true))}
                   style={{ fontSize: 'max(0.7rem, var(--unsorted-text-min, 0rem))', padding: '0.2rem 0.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', height: '24px' }}
                   title={t('loc.toggleMultiSelect')}
@@ -2809,6 +2863,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                     onClick={() => setUnsortedViewMode('grid')}
                     style={{ borderRadius: 'var(--radius-sm)', padding: '0.25rem 0.35rem', width: '28px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                     title={t('loc.gridView')}
+                    aria-label={t('loc.gridView')}
+                    aria-pressed={unsortedViewMode === 'grid'}
                   >
                     <LayoutGrid size={13} />
                   </button>
@@ -2818,6 +2874,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                     onClick={() => setUnsortedViewMode('detail')}
                     style={{ borderRadius: 'var(--radius-sm)', padding: '0.25rem 0.35rem', width: '28px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                     title={t('loc.detailView')}
+                    aria-label={t('loc.detailView')}
+                    aria-pressed={unsortedViewMode === 'detail'}
                   >
                     <List size={13} />
                   </button>
@@ -2836,7 +2894,9 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                 </div>
 
                 <div style={{ display: 'flex', gap: '0.3rem' }}>
+                  <label className="sr-only" htmlFor="unsorted-bulk-target">{t('loc.fileSelectedTo')}</label>
                   <select
+                    id="unsorted-bulk-target"
                     className="select-control"
                     value={unsortedBulkLocation}
                     onChange={(e) => setUnsortedBulkLocation(e.target.value)}
@@ -2965,7 +3025,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                       card={card}
                       key={card.entry_id}
                       id={`card-${card.entry_id}`}
-                      className={card.entry_id === focusEntryId ? 'focus-flash' : ''}
+                      className={`storage-queue-entry${card.entry_id === focusEntryId ? ' focus-flash' : ''}`}
+                      aria-pressed={unsortedSelectMode ? isSelected : moveMode ? picked : undefined}
                       {...unsortedPressHandlers(card.entry_id)}
                       onClick={() => activateUnsortedCard(card)}
                       style={unsortedViewMode === 'grid' ? {
@@ -3091,7 +3152,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                           {isHighlighted ? '✓ ' : ''}{displayName(card)}
                         </div>
                         <div style={{ fontSize: 'max(0.65rem, var(--unsorted-text-min, 0rem))', color: 'var(--text-secondary)', display: 'flex', gap: '0.4rem', alignItems: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          <span>{card.set_name || 'Unset'} {card.number ? `#${card.number}` : ''}</span>
+                          <span>{card.set_name || t('offline.unknown')} {card.number ? `#${card.number}` : ''}</span>
                           <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.25rem', whiteSpace: 'normal' }}>
                           {card.condition && (
                             <span style={{ padding: '1px 3px', borderRadius: '2px', background: 'var(--surface-2)', fontSize: 'max(0.55rem, var(--unsorted-text-min, 0rem))', fontWeight: 700 }}>
@@ -3159,7 +3220,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                   {filingQueue[filingIndex].entry.name}
                 </div>
                 <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {filingQueue[filingIndex].entry.set_name} &middot; {filingQueue[filingIndex].entry.printing}
+                  {filingQueue[filingIndex].entry.set_name} &middot; {finishLabel(filingQueue[filingIndex].entry.printing, filingQueue[filingIndex].entry.foil_treatment, t)}
                 </div>
               </div>
             </div>
@@ -3174,7 +3235,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '0.5rem' }}>
                     <span style={{ fontSize: '0.6rem', color: 'var(--accent-yellow)', fontWeight: 700 }}>{t('loc.tapToLocate')}</span>
-                    <strong style={{ fontSize: '0.95rem', color: 'var(--accent-yellow)', whiteSpace: 'nowrap' }}>Slot {Math.floor(currentRecSpot.position / 1000)}</strong>
+                    <strong style={{ fontSize: '0.95rem', color: 'var(--accent-yellow)', whiteSpace: 'nowrap' }}>{t('loc.slotNumber', { n: Math.floor(currentRecSpot.position / 1000) })}</strong>
                   </div>
                   {!filingBarCollapsed && (<>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-strong)', fontWeight: 600, marginTop: '0.1rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -3208,7 +3269,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
             ) : (
               <>
                 <div style={{ fontSize: '0.75rem', color: 'var(--accent-red)', fontWeight: 700, textAlign: 'center' }}>
-                  {filingQueue[filingIndex].rejected ? "Doesn't fit this container's rule" : 'Container full'}
+                  {t(filingQueue[filingIndex].rejected ? 'loc.rejectedRule' : 'loc.containerFull')}
                 </div>
                 <button type="button" className="btn btn-secondary" onClick={advanceFiling} style={{ padding: '0.55rem', fontSize: '0.82rem', fontWeight: 700 }}>{t('loc.skip')}</button>
               </>

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, LoaderCircle, Sparkles, Trash2, Check, X, Square } from 'lucide-react';
 import { useT } from '../utils/i18n';
+import { defaultDeckSize } from '../utils/cardOptions';
 import { readProgressStream } from '../utils/importStream';
 import MultiSelectDropdown from './MultiSelectDropdown';
 import CardImage from './CardImage';
@@ -61,7 +62,9 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
   const [format, setFormat] = useState(sourceDeck?.format || 'Commander / EDH');
   const [deckType, setDeckType] = useState('any');
   const [powerLevel, setPowerLevel] = useState(2);
-  const [targetSize, setTargetSize] = useState(sourceDeck?.target_size || 100);
+  const [customSize, setCustomSize] = useState(null);
+  const isCommander = /commander|edh|brawl/i.test(format);
+  const targetSize = sourceDeck?.target_size ?? (isCommander ? null : customSize) ?? defaultDeckSize(format);
   const [prompt, setPrompt] = useState('');
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState(null);
@@ -220,7 +223,6 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
   const suggestedLands = Math.round(Number(targetSize) * 0.4);
   const total = (draft?.cards || []).reduce((sum, card) => sum + Number(card.quantity), 0);
   const invalidCards = draft?.cards.some(card => !Number.isInteger(card.quantity) || card.quantity < 1 || card.quantity > (cardById.get(String(card.card_id))?.available_qty || 0));
-  const isCommander = /commander|edh|brawl/i.test(format);
   const saveDisabled = !!busy || inventoryLoading || !!inventoryError || !draft || !draft.name.trim() || draft.cards.length === 0 || total !== Number(targetSize) || invalidCards || (isCommander && !draft.commander_card_id);
   const conversationFull = messages.length >= 40;
   const needsMessage = messages.length > 0 || !!draft;
@@ -361,7 +363,7 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
       />}
       <div style={rowStyle}>
         <button type="button" className="btn btn-secondary" onClick={onClose} aria-label={t('common.back')}><ArrowLeft size={18} /></button>
-        <h2 id="ai-deck-title" style={{ margin: 0 }}><Sparkles size={20} /> {t(sourceDeck ? 'aiDeck.improve' : 'aiDeck.title')}</h2>
+        <h1 id="ai-deck-title" style={{ margin: 0, fontSize: 'var(--text-xl)' }}><Sparkles size={20} /> {t(sourceDeck ? 'aiDeck.improve' : 'aiDeck.title')}</h1>
       </div>
       {sourceDeck && <p style={{ color: 'var(--text-secondary)' }}>{t('aiDeck.improveHint', { name: sourceDeck.name })}</p>}
       <section className="ai-deck-connection">
@@ -382,20 +384,20 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
           <div style={{ ...rowStyle, alignItems: 'start' }}>
             <div className="form-group" style={{ flex: '1 1 180px' }}>
               <label htmlFor="ai-inventory">{t('aiDeck.inventory')}</label>
-              <select id="ai-inventory" className="input-control" disabled={!!sourceDeck} value={inventoryType} onChange={event => { clearInventory(); setContainerIds([]); setColors([]); setColorTheme(''); setSets([]); setExcludedSets([]); setIncludeCheckedOut(false); setInventoryType(event.target.value); setFormat(event.target.value === 'arena' ? 'Standard' : 'Commander / EDH'); setTargetSize(event.target.value === 'arena' ? 60 : 100); }}>
+              <select id="ai-inventory" className="input-control" disabled={!!sourceDeck} value={inventoryType} onChange={event => { clearInventory(); setContainerIds([]); setColors([]); setColorTheme(''); setSets([]); setExcludedSets([]); setIncludeCheckedOut(false); setInventoryType(event.target.value); setFormat(event.target.value === 'arena' ? 'Standard' : 'Commander / EDH'); }}>
                 <option value="collection">{t('aiDeck.physical')}</option><option value="arena">MTG Arena</option>
               </select>
             </div>
             <div className="form-group" style={{ flex: '1 1 180px' }}>
               <label htmlFor="ai-format">{t('deck.format')}</label>
-              <select id="ai-format" className="input-control" disabled={!!sourceDeck} value={format} onChange={event => { clearDraft(); setFormat(event.target.value); setTargetSize(/commander|edh|brawl/i.test(event.target.value) ? 100 : 60); }}>
+              <select id="ai-format" className="input-control" disabled={!!sourceDeck} value={format} onChange={event => { clearDraft(); setFormat(event.target.value); }}>
                 {sourceDeck && !FORMATS[inventoryType].includes(format) && <option>{format}</option>}
                 {FORMATS[inventoryType].map(value => <option key={value}>{value}</option>)}
               </select>
             </div>
             <div className="form-group" style={{ flex: '1 1 100px' }}>
               <label htmlFor="ai-target">{t('deck.targetSize')}</label>
-              <input id="ai-target" form="ai-conversation-form" className="input-control" type="number" min="1" max="250" step="1" required readOnly={!!sourceDeck || isCommander} value={targetSize} onChange={event => { clearDraft(); setTargetSize(event.target.value === '' ? '' : Number(event.target.value)); }} />
+              <input id="ai-target" form="ai-conversation-form" className="input-control" type="number" min="1" max="250" step="1" required readOnly={!!sourceDeck || isCommander} value={targetSize} onChange={event => { clearDraft(); setCustomSize(event.target.value === '' ? '' : Number(event.target.value)); }} />
             </div>
           </div>
             <div style={{ ...rowStyle, alignItems: 'start', marginTop: '1rem' }}>
@@ -622,18 +624,19 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
               {draft.cards.map(card => {
                 const id = String(card.card_id);
                 const owned = cardById.get(id);
+                const printing = owned ? printingLabel(owned) : id;
                 return (
-                  <div key={id} style={{ position: 'relative', borderRadius: '6px', overflow: 'hidden', border: card.quantity > (owned?.available_qty || 0) ? '2px solid var(--accent-red)' : '1px solid var(--border-glass)', background: 'var(--surface-1)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                    <button type="button" disabled={!owned} aria-label={`${t('deck.previewArt')}: ${owned?.name || id}`} onClick={() => onPreview(owned)} style={{ position: 'relative', width: '100%', aspectRatio: 0.718, padding: 0, border: 0, background: 'none', cursor: 'pointer' }}>
+                  <div key={id} style={{ position: 'relative', borderRadius: '6px', overflow: 'hidden', border: card.quantity > (owned?.available_qty || 0) ? '2px solid var(--text-negative)' : '1px solid var(--border-glass)', background: 'var(--surface-1)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                    <button type="button" disabled={!owned} aria-label={`${t('deck.previewArt')}: ${printing}`} onClick={() => onPreview(owned)} style={{ position: 'relative', width: '100%', aspectRatio: 0.718, padding: 0, border: 0, background: 'none', cursor: 'pointer' }}>
                       <CardImage card={owned || { id, name: id }} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       {String(draft.commander_card_id) === id && <span style={{ position: 'absolute', bottom: 0, left: 0, right: 0, background: 'var(--accent-yellow)', color: 'var(--bg-primary)', padding: '4px', fontSize: '0.75rem', fontWeight: 700 }}>{t('deck.commander')}</span>}
                       <span style={{ position: 'absolute', top: '4px', right: '4px', background: 'var(--bg-primary)', color: 'var(--accent-yellow)', fontSize: '0.75rem', fontWeight: 700, padding: '1px 6px', borderRadius: '10px', border: '1px solid var(--accent-yellow)' }}>x{card.quantity}</span>
                     </button>
-                    <div title={owned ? printingLabel(owned) : id} style={{ padding: '4px', fontSize: '0.7rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{owned?.name || id}</div>
+                    <div title={printing} style={{ padding: '4px', fontSize: '0.7rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{owned?.name || id}</div>
                     {owned && <p style={{ padding: '0 4px', color: 'var(--text-secondary)', fontSize: '0.65rem' }}>{t('aiDeck.cardCounts', { available: owned.available_qty, locked: owned.locked_qty })}</p>}
                     <div style={{ display: 'flex', justifyContent: 'center', gap: '0.25rem', padding: '4px', marginTop: 'auto', background: 'var(--surface-2)' }}>
-                      <input aria-label={t('aiDeck.quantityLabel', { name: owned?.name || id })} className="input-control" style={{ width: '3.5rem', minWidth: 0, padding: '0.25rem' }} type="number" min="1" max={owned?.available_qty || 0} step="1" required value={card.quantity} onChange={event => changeQuantity(id, event.target.value === '' ? '' : Number(event.target.value))} />
-                      <button type="button" className="btn btn-secondary btn-icon-only" style={{ padding: '0.25rem' }} aria-label={t('aiDeck.removeLabel', { name: owned?.name || id })} onClick={() => removeCard(id)}><Trash2 size={14} /></button>
+                      <input aria-label={t('aiDeck.quantityLabel', { name: printing })} className="input-control" style={{ width: '3.5rem', minWidth: 0, padding: '0.25rem' }} type="number" min="1" max={owned?.available_qty || 0} step="1" required value={card.quantity} onChange={event => changeQuantity(id, event.target.value === '' ? '' : Number(event.target.value))} />
+                      <button type="button" className="btn btn-secondary btn-icon-only" style={{ padding: '0.25rem' }} aria-label={t('aiDeck.removeLabel', { name: printing })} onClick={() => removeCard(id)}><Trash2 size={14} /></button>
                     </div>
                   </div>
                 );

@@ -39,3 +39,9 @@ export const formatPrice = (p) => (parseFloat(p) || 0).toFixed(2);
 
 // An explicit source currency labels the original amount; this performs no FX.
 export const priceText = (p, currency) => `${currencySymbol(currency)}${formatPrice(p)}`;
+
+// Market feeds use zero for an absent quote. Recorded costs and deltas can be zero.
+export function marketPriceText(amount, currency, t) {
+  const price = Number(amount);
+  return Number.isFinite(price) && price > 0 ? priceText(price, currency) : t('priceCheck.unavailable');
+}

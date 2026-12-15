@@ -3,9 +3,9 @@ import './CatalogueWorkbench.css';
 import { ResponsiveContainer, Cell, Tooltip, BarChart, Bar, XAxis, YAxis } from 'recharts';
 import { Search, Trophy, Compass, Library, ShieldAlert, Sparkles, X, MapPin, SlidersHorizontal } from 'lucide-react';
 import Logo from './Logo';
-import { priceText, currencySymbol, getCurrency, SYMBOLS } from '../utils/formatPrice';
+import { marketPriceText, priceText, currencySymbol, getCurrency, SYMBOLS } from '../utils/formatPrice';
 import { getPrintings, matchesPrinting as matchesPrintingOption } from '../utils/cardOptions';
-import { getFoilOverlayClass, getPrintingBadgeLabel, getPrintingBadgeStyle } from '../utils/cardPrinting';
+import { finishLabel, getFoilOverlayClass, getPrintingBadgeLabel, getPrintingBadgeStyle } from '../utils/cardPrinting';
 import { useBackGuard } from '../utils/useBackGuard';
 import { COLLECTION_SORT_CRITERIA, sortCardsByOrder } from '../utils/cardSort';
 import { displayName } from '../utils/languages';
@@ -202,6 +202,11 @@ function SharedCollection({ shareToken }) {
   const qtyLabel = t(`shared.${kind}.qtyLabel`);
   const listTitle = t(`shared.${kind}.title`);
   const listBlurb = t(`shared.${kind}.blurb`);
+  const pageTitle = owner ? t('shared.ownerTitle', { owner, list: listTitle }) : listTitle;
+  useEffect(() => {
+    document.title = `${pageTitle} · Manafolio`;
+  }, [pageTitle]);
+  const cardDetails = card => `${t('shared.cardDetails')} ${displayName(card)}, ${card.set_name} #${card.number}, ${card.printing == null ? t('shared.mixed') : finishLabel(card.printing, card.foil_treatment, t)}`;
 
   const distribution = (chartData, title, titleId, category) => (
     <section className="glass-panel" aria-labelledby={titleId}>
@@ -215,10 +220,10 @@ function SharedCollection({ shareToken }) {
               <BarChart data={chartData} role="img" aria-labelledby={titleId} accessibilityLayer={false} margin={{ top: 10, right: 15, left: 0, bottom: 5 }}>
                 <XAxis dataKey="name" stroke="var(--text-secondary)" tickLine={false} interval={0} style={{ fontSize: 'var(--text-sm)' }} />
                 <YAxis allowDecimals={false} domain={[0, 'auto']} stroke="var(--text-secondary)" width={45} />
-                <Bar dataKey="value" maxBarSize={48} radius={[4, 4, 0, 0]}>
+                <Bar isAnimationActive={false} dataKey="value" maxBarSize={48} radius={[4, 4, 0, 0]}>
                   {chartData.map((entry, i) => <Cell key={i} fill={entry.color} />)}
                 </Bar>
-                <Tooltip contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)' }} itemStyle={{ color: 'var(--text-strong)' }} labelStyle={{ color: 'var(--text-strong)' }} formatter={(v) => [v, t('dash.cards')]} />
+                <Tooltip isAnimationActive={false} contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)' }} itemStyle={{ color: 'var(--text-strong)' }} labelStyle={{ color: 'var(--text-strong)' }} formatter={(v) => [v, t('dash.cards')]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -233,7 +238,7 @@ function SharedCollection({ shareToken }) {
       {/* Header */}
       <header className="app-header" style={{ marginBottom: '1.5rem', paddingBottom: '1rem', borderBottom: '1px solid var(--border-glass)' }}>
         <div className="logo-section">
-          <h1 className="logo-text">Manafolio</h1>
+          <span className="logo-text" translate="no">Manafolio</span>
           <div className="logo-icon"><Logo /></div>
         </div>
         {owner && <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>
@@ -253,7 +258,7 @@ function SharedCollection({ shareToken }) {
 
       <p role="status" className="shared-load-status">{loading ? t('shared.loadingList', { list: t(`shared.${['collection', 'wishlist', 'trade'].includes(listType) ? listType : 'collection'}.tab`) }) : ''}</p>
       {error && <section className="glass-panel" style={{ marginBottom: '1.5rem' }}>
-        <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}><ShieldAlert size={24} aria-hidden="true" />{t('shared.unavailable')}</h2>
+        <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}><ShieldAlert size={24} aria-hidden="true" />{t('shared.unavailable')}</h1>
         <p role="alert">{error}</p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '1rem' }}>
           <button type="button" className="btn btn-primary" aria-disabled={loading} onClick={() => { if (!loading) setRetry(value => value + 1); }}>{t('common.retry')}</button>
@@ -265,7 +270,7 @@ function SharedCollection({ shareToken }) {
 
       {/* Title block */}
       <div style={{ marginBottom: '1rem' }}>
-        <h2 style={{ fontSize: 'var(--text-lg)', color: 'var(--text-strong)' }}>{t('shared.ownerTitle', { owner, list: listTitle })}</h2>
+        <h1 style={{ fontSize: 'var(--text-lg)', color: 'var(--text-strong)' }}>{pageTitle}</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>{listBlurb}</p>
       </div>
       {/* Overview stats */}
@@ -374,7 +379,7 @@ function SharedCollection({ shareToken }) {
         <div className="card-grid">
           {pageCards.map(card => {
             return (
-              <button type="button" key={card.entry_id} className="tcg-card" onClick={() => setActiveCard(card)} aria-haspopup="dialog" aria-label={`${t('shared.cardDetails')} ${displayName(card)}`} style={{ textAlign: 'left', font: 'inherit', color: 'inherit' }}>
+              <button type="button" key={card.entry_id} className="tcg-card" onClick={() => setActiveCard(card)} aria-haspopup="dialog" aria-label={cardDetails(card)} style={{ textAlign: 'left', font: 'inherit', color: 'inherit' }}>
                 <span className="tcg-card-inner">
                   <CardImage card={card} className="tcg-card-image" loading="lazy" />
                   {getFoilOverlayClass(card.printing) && (
@@ -394,7 +399,7 @@ function SharedCollection({ shareToken }) {
                   <span className="tcg-card-name">{displayName(card)}</span>
                   <span className="tcg-card-meta">
                     <span>{card.set_name} • #{card.number}</span>
-                    <span className="tcg-card-price">{priceText(card.price_trend, card.price_currency)}</span>
+                    <span className="tcg-card-price">{marketPriceText(card.price_trend, card.price_currency, t)}</span>
                   </span>
                   {shareLocations && (card.location || (card.members?.length > 1 && card.location === null)) && (
                     <span className="tcg-card-meta" style={{ justifyContent: 'flex-start', alignItems: 'center', marginTop: '0.15rem' }}>
@@ -425,8 +430,8 @@ function SharedCollection({ shareToken }) {
                   <BarChart data={sets} role="img" aria-labelledby="shared-set-title" accessibilityLayer={false} margin={{ left: 0, right: 15, top: 10, bottom: 5 }}>
                     <XAxis dataKey="name" stroke="var(--text-secondary)" interval={0} tickLine={false} style={{ fontSize: 'var(--text-sm)' }} />
                     <YAxis type="number" domain={[0, 'auto']} stroke="var(--text-secondary)" tickFormatter={(v) => priceText(v, sourceCurrency)} />
-                    <Tooltip contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)' }} itemStyle={{ color: 'var(--text-strong)' }} labelStyle={{ color: 'var(--text-strong)' }} formatter={(v) => [priceText(v, sourceCurrency), t('dash.value')]} />
-                    <Bar dataKey="value" fill="var(--accent-red)" maxBarSize={48} radius={[4, 4, 0, 0]} />
+                    <Tooltip isAnimationActive={false} contentStyle={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border-glass)' }} itemStyle={{ color: 'var(--text-strong)' }} labelStyle={{ color: 'var(--text-strong)' }} formatter={(v) => [priceText(v, sourceCurrency), t('dash.value')]} />
+                    <Bar isAnimationActive={false} dataKey="value" fill="var(--accent-red)" maxBarSize={48} radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
                 </div>
@@ -447,13 +452,13 @@ function SharedCollection({ shareToken }) {
           </h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '1.25rem' }}>
             {topValuable.map((card) => (
-              <button type="button" key={card.entry_id} onClick={() => setActiveCard(card)} className="dashboard-card-clickable shared-valuable-row" aria-haspopup="dialog" aria-label={`${t('shared.cardDetails')} ${displayName(card)}`}>
+              <button type="button" key={card.entry_id} onClick={() => setActiveCard(card)} className="dashboard-card-clickable shared-valuable-row" aria-haspopup="dialog" aria-label={cardDetails(card)}>
                 <CardImage card={card} style={{ width: '48px', aspectRatio: 0.718, objectFit: 'cover', borderRadius: '5px', boxShadow: 'none' }} />
                 <span style={{ flex: 1, overflow: 'hidden' }}>
                   <span style={{ display: 'block', fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--text-strong)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{displayName(card)}</span>
                   <span className="tcg-card-meta">{card.set_name} • {card.rarity}</span>
                 </span>
-                <span style={{ fontWeight: 800, color: 'var(--accent-yellow)', fontSize: 'var(--text-sm)' }}>{priceText(card.price_trend, card.price_currency)}</span>
+                <span style={{ fontWeight: 800, color: 'var(--accent-yellow)', fontSize: 'var(--text-sm)' }}>{marketPriceText(card.price_trend, card.price_currency, t)}</span>
               </button>
             ))}
             {topValuable.length === 0 && <div className="chart-empty">{t('shared.noCards')}</div>}
@@ -486,7 +491,7 @@ function SharedCollection({ shareToken }) {
               <div style={{ borderTop: '1px solid var(--border-glass)', paddingTop: '1rem', display: 'flex', flexWrap: 'wrap', gap: '2rem' }}>
                 <div>
                   <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('shared.estMarketPrice')}</div>
-                  <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--accent-yellow)' }}>{priceText(activeCard.price_trend, activeCard.price_currency)}</div>
+                  <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--accent-yellow)' }}>{marketPriceText(activeCard.price_trend, activeCard.price_currency, t)}</div>
                 </div>
                 <div>
                   <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('shared.quantity')}</div>
@@ -502,7 +507,7 @@ function SharedCollection({ shareToken }) {
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', fontSize: 'var(--text-sm)', marginTop: '0.25rem' }}>
                   <span style={{ color: 'var(--text-muted)' }}>{t('inspector.specCondition')}</span> <span style={{ color: 'var(--text-strong)' }}>{activeCard.condition ?? t('shared.mixed')}</span>
-                  <span style={{ color: 'var(--text-muted)', marginLeft: '0.5rem' }}>{t('inspector.specPrinting')}</span> <span style={{ color: 'var(--text-strong)' }}>{activeCard.foil_treatment ? getPrintingBadgeLabel(activeCard.printing, activeCard.foil_treatment) : activeCard.printing ?? t('shared.mixed')}</span>
+                  <span style={{ color: 'var(--text-muted)', marginLeft: '0.5rem' }}>{t('inspector.specPrinting')}</span> <span style={{ color: 'var(--text-strong)' }}>{activeCard.printing == null ? t('shared.mixed') : finishLabel(activeCard.printing, activeCard.foil_treatment, t)}</span>
                   <span style={{ color: 'var(--text-muted)', marginLeft: '0.5rem' }}>{t('inspector.specLanguage')}</span> <span style={{ color: 'var(--text-strong)' }}>{activeCard.language ?? t('shared.mixed')}</span>
                 </div>
                 {shareLocations && (activeCard.location || (activeCard.members?.length > 1 && activeCard.location === null)) && (
@@ -516,7 +521,7 @@ function SharedCollection({ shareToken }) {
                   <ul>
                     {activeCard.members.map((member, index) => <li key={index} style={{ display: 'grid', gap: 'var(--space-1)', paddingBlock: 'var(--space-2)' }}>
                       <span>{t('shared.quantity')}: {member.quantity || 1}</span>
-                      <span>{t('card.printing')}: {member.foil_treatment ? getPrintingBadgeLabel(member.printing, member.foil_treatment) : member.printing}</span>
+                      <span>{t('card.printing')}: {finishLabel(member.printing, member.foil_treatment, t)}</span>
                       <span>{t('card.condition')}: {member.condition}</span>
                       <span>{t('card.language')}: {member.language}</span>
                       {shareLocations && member.location && <span>{t('inspector.locationLabel')} {member.location}</span>}

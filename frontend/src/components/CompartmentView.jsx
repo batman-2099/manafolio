@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useId } from 'react';
 import { useDroppable, useDraggable } from '@dnd-kit/core';
 import { Lock, ChevronLeft, ChevronRight } from 'lucide-react';
-import { getPrintingBadgeStyle, getPrintingBadgeLabel, getFoilOverlayClass } from '../utils/cardPrinting';
+import { finishLabel, getPrintingBadgeStyle, getPrintingBadgeLabel, getFoilOverlayClass } from '../utils/cardPrinting';
 import { getCardRarityBorder, getRarityBadgeLabel, getRarityBadgeStyle } from '../utils/cardRarity';
 import { priceText } from '../utils/formatPrice';
 import { typeCategory, getColorCategory } from '../utils/cardSort';
@@ -237,7 +237,7 @@ export function FocusedCardInfo({ card, slotNumber, compartmentLabel, moveSelect
                 {getRarityBadgeLabel(card.rarity)}
               </span>
             )}
-            {card.printing === 'Normal' && <span style={infoChipStyle}>{t('compartment.printingNormal')}</span>}
+            {card.printing === 'Normal' && <span style={infoChipStyle}>{finishLabel(card.printing, card.foil_treatment, t)}</span>}
             {card.supertype && <span style={{ ...infoChipStyle, color: 'var(--text-strong)' }} title={t('compartment.supertype')}>{card.supertype}</span>}
             {(card.types || []).length > 0 && <span style={infoChipStyle} title={t('compartment.types')}>{card.types.join(' / ')}</span>}
             {(card.subtypes || []).length > 0 && <span style={infoChipStyle} title={t('compartment.subtypes')}>{card.subtypes.join(' / ')}</span>}
@@ -245,7 +245,7 @@ export function FocusedCardInfo({ card, slotNumber, compartmentLabel, moveSelect
               {card.condition && <span style={infoChipStyle}>{card.condition}</span>}
               {card.printing && card.printing !== 'Normal' && (
                 <span style={{ fontSize: 'var(--text-sm)', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', ...getPrintingBadgeStyle(card.printing, card.foil_treatment) }}>
-                  {getPrintingBadgeLabel(card.printing, card.foil_treatment)}
+                  {finishLabel(card.printing, card.foil_treatment, t)}
                 </span>
               )}
             </span>
@@ -563,25 +563,25 @@ export default function CompartmentView({
             )}
             
             {(compartment.assignedFilters || []).length > 0 && (
-              <span title={t('compartment.assignedCatsHint')} style={{ fontSize: '0.55rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+              <span title={t('compartment.assignedCatsHint')} style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
                 {compartment.assignedFilters.length === 1 ? compartment.assignedFilters[0] : t('compartment.catsCount', { count: compartment.assignedFilters.length })}
               </span>
             )}
 
             {onEditRules && (
-              <button type="button" className="btn btn-secondary" onClick={() => onEditRules(compartment)} title={t('compartment.acceptsHintPage')} style={{ fontSize: '0.55rem', padding: '0.15rem 0.4rem', marginLeft: 'auto', ...(compRuleCount > 0 ? { borderColor: 'var(--accent-red)', color: 'var(--text-strong)' } : {}) }}>
+              <button type="button" className="btn btn-secondary" onClick={() => onEditRules(compartment)} title={t('compartment.acceptsHintPage')} style={{ marginLeft: 'auto', ...(compRuleCount > 0 ? { borderColor: 'var(--accent-red)', color: 'var(--text-strong)' } : {}) }}>
                 {acceptsLabel}
               </button>
             )}
 
             {onToggleLock && (
-              <button type="button" className="btn btn-secondary" onClick={onToggleLock} disabled={containerLocked} title={t(containerLocked ? 'compartment.lockContainer' : compartment.locked ? 'compartment.lockedHint' : 'compartment.lockHint')} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.55rem', padding: '0.15rem 0.4rem', opacity: containerLocked ? 0.5 : 1, ...((compartment.locked || containerLocked) ? { borderColor: 'var(--accent-yellow)', color: 'var(--accent-yellow)' } : {}) }}>
+              <button type="button" className="btn btn-secondary" onClick={onToggleLock} disabled={containerLocked} title={t(containerLocked ? 'compartment.lockContainer' : compartment.locked ? 'compartment.lockedHint' : 'compartment.lockHint')} style={compartment.locked || containerLocked ? { borderColor: 'var(--accent-yellow)', color: 'var(--accent-yellow)' } : undefined}>
                 <Lock size={11} /> {t(compartment.locked ? 'compartment.locked' : 'compartment.lock')}
               </button>
             )}
 
             {onSetCapacity && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.1rem', fontSize: '0.6rem', color: 'var(--text-muted)' }}>
+              <div className="storage-capacity">
                 <span>{compartment.capacity_count ?? compartment.count} /</span>
                 <input
                   type="number" min="1" className="input-control" defaultValue={compartment.capacity}
@@ -589,7 +589,6 @@ export default function CompartmentView({
                   onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
                   aria-label={t('compartment.changeCapacity')}
                   title={t('compartment.changeCapacity')}
-                  style={{ width: '40px', padding: '0 0.1rem', fontSize: '0.65rem', background: 'transparent', border: '1px solid transparent', color: 'inherit', textAlign: 'left' }}
                 />
               </div>
             )}
@@ -638,7 +637,7 @@ export default function CompartmentView({
                 return (
                   <div key={`ghost-${i}`} id="recommended-spot" className={`binder-pocket recommended-ghost ${categoryStart ? 'set-start' : ''}`}>
                     <CardImage card={card} loading="lazy" decoding="async" style={{ opacity: 0.85 }} />
-                    <div className="rec-ghost-label">Slot {pos}</div>
+                    <div className="rec-ghost-label">{t('loc.slotNumber', { n: pos })}</div>
                     {newDividers.length > 0 && (
                       <div style={{ position: 'absolute', top: 0, left: 0, transform: 'translateY(-100%)', display: 'flex', flexDirection: 'column', gap: '2px', paddingBottom: '2px', zIndex: 20 }}>
                         {newDividers.map((div, dIdx) => (
@@ -761,7 +760,7 @@ export default function CompartmentView({
               className="select-control"
               value=""
               onChange={(e) => { if (e.target.value) onMoveCard(activeCard.entry_id, parseInt(e.target.value, 10)); }}
-              style={{ fontSize: '0.65rem', padding: '0.15rem 0.3rem', width: '110px', flexShrink: 0 }}
+              aria-label={t('compartment.moveTo')}
             >
               <option value="">{t('compartment.moveTo')}</option>
               {moveTargets.filter(t => t.id !== compartment.id).map(t => (
@@ -942,7 +941,7 @@ export default function CompartmentView({
                       }}
                     >
                       <div style={{ width: '100%', height: '100%', background: 'var(--surface-2)', border: '2px dashed var(--border-glass)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', borderRadius: '5px' }}>
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 'bold' }}>Slot {card.__slotNumber}</span>
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 'bold' }}>{t('loc.slotNumber', { n: card.__slotNumber })}</span>
                         {isTarget && (
                           <div style={{ color: 'var(--accent-green)', fontWeight: 'bold', fontSize: '1rem', marginTop: '0.5rem' }}>{t('compartment.pull')}</div>
                         )}
@@ -980,7 +979,7 @@ export default function CompartmentView({
                       onClick={() => setCoverflowActiveIndex(i)}
                     >
                       {absOffset <= IMG_WINDOW && <CardImage card={card} decoding="async" />}
-                      <div className="rec-ghost-label">Slot {pos}</div>
+                      <div className="rec-ghost-label">{t('loc.slotNumber', { n: pos })}</div>
                     </button>
                   );
                 }
@@ -1058,7 +1057,7 @@ export default function CompartmentView({
                 className="select-control"
                 value=""
                 onChange={(e) => { if (e.target.value) onMoveCard(activeCard.entry_id, parseInt(e.target.value, 10)); }}
-                style={{ fontSize: '0.65rem', padding: '0.15rem 0.3rem', width: '110px', flexShrink: 0 }}
+                aria-label={t('compartment.moveTo')}
               >
                 <option value="">{t('compartment.moveTo')}</option>
                 {moveTargets.filter(t => t.id !== compartment.id).map(t => (

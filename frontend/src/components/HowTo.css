@@ -46,9 +46,9 @@
 .howto-chapters h2 { font-size: var(--text-md); margin: 0 0 var(--space-3) var(--space-3); }
 .howto-chapters button {
   display: block;
-  width: max-content;
-  min-width: 100%;
-  white-space: nowrap;
+  width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
   padding: 0.75rem;
   border: 0;
   border-radius: var(--radius-sm);

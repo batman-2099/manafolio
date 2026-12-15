@@ -430,6 +430,17 @@ button, input, select, textarea {
   outline-offset: 3px;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .skip-link {
   position: fixed;
   top: var(--space-4);
@@ -644,6 +655,7 @@ button, input, select, textarea {
 }
 .dashboard-page .dashboard-details { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8); }
 .dashboard-page .dashboard-subsection { margin-top: 0; }
+.dashboard-page .dashboard-wide { grid-column: 1 / -1; }
 .dashboard-page .dashboard-analytics-grid { gap: var(--space-8); }
 .dashboard-page .dashboard-filters { flex-wrap: wrap; }
 .dashboard-summary {
@@ -807,6 +819,30 @@ button.collection-card-trigger {
   text-align: inherit;
   cursor: pointer;
 }
+
+.collection-row-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  touch-action: pan-y;
+}
+.collection-row-art {
+  position: relative;
+  flex: 0 0 56px;
+  height: 78px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+.collection-row-details {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.collection-row-details strong { color: var(--text-strong); }
+.collection-row-actions { display: flex; gap: var(--space-2); margin: var(--space-1) 0 0 64px; }
 
 .collection-export {
   position: relative;
@@ -1193,9 +1229,28 @@ button.collection-card-trigger {
 
 /* Mobile responsive tab-bar pinning */
 @media (max-width: 768px) {
-  .app-header { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); padding-bottom: var(--space-3); }
-  .logo-text { font-size: 1.35rem; }
-  .logo-icon { width: 32px; height: 32px; }
+  html:has(.app-header) {
+    scroll-padding-block: calc(6rem + env(safe-area-inset-top, 0px)) calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+  .app-container {
+    --left-inset: calc(var(--space-3) + env(safe-area-inset-left, 0px));
+    --right-inset: calc(var(--space-3) + env(safe-area-inset-right, 0px));
+    padding-inline: var(--left-inset) var(--right-inset);
+    padding-top: 0;
+  }
+  .app-header {
+    position: sticky;
+    top: 0;
+    z-index: 900;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    background: var(--bg-primary);
+    margin: 0 calc(-1 * var(--right-inset)) 0.35rem calc(-1 * var(--left-inset));
+    padding: calc(0.2rem + env(safe-area-inset-top, 0px)) var(--right-inset) 0.3rem var(--left-inset);
+  }
+  .logo-icon { width: 28px; height: 28px; }
+  .logo-section .logo-text { font-size: 1.15rem; }
+  .app-container > main { margin-top: var(--space-1); }
   .header-account { min-width: 0; max-width: 100%; margin-left: auto; }
   .header-greeting { min-width: 0; overflow-wrap: anywhere; }
   .header-account > button, .header-greeting > svg { flex-shrink: 0; }
@@ -1203,9 +1258,6 @@ button.collection-card-trigger {
     position: relative;
     z-index: auto;
     padding-top: max(0.6rem, env(safe-area-inset-top, 0px));
-  }
-  .app-container {
-    padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
   }
   .nav-tabs {
     width: auto;
@@ -1552,9 +1604,9 @@ button.collection-card-trigger {
 
 /* Set Completion Progress Grid */
 .set-progress-grid {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  gap: var(--space-3) var(--space-8);
 }
 
 .set-progress-item {
@@ -1563,6 +1615,8 @@ button.collection-card-trigger {
 
 .set-progress-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
   justify-content: space-between;
   font-size: 0.85rem;
   margin-bottom: 0.35rem;
@@ -2127,19 +2181,43 @@ button.collection-card-trigger {
   gap: var(--space-2);
   padding: var(--space-3);
 }
-.collection-bulk-actions { flex: 1; min-width: 0; }
-.collection-bulk-actions > summary { width: fit-content; min-height: 44px; }
-.collection-bulk-options {
+.collection-bulk-actions { min-width: 0; }
+.collection-bulk-actions[open] { flex-basis: 100%; }
+.collection-bulk-actions > summary { width: fit-content; }
+.collection-bulk-options, .bulk-field {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-3);
+  align-items: end;
 }
-.collection-bulk-bar .btn,
-.collection-bulk-bar .select-control { min-height: 44px; }
+.collection-bulk-options { margin-top: var(--space-3); }
+.bulk-edits {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.bulk-edits form { grid-column: 1 / -1; }
+.collection-bulk-bar .btn, .collection-bulk-bar .select-control { min-height: 44px; max-width: 100%; }
+.collection-bulk-bar .btn { white-space: normal; overflow-wrap: anywhere; }
+.bulk-field {
+  align-content: start;
+  min-width: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-glass);
+}
+.bulk-field label { display: grid; gap: var(--space-1); flex: 1 1 10rem; min-width: 0; }
+.bulk-field small { flex-basis: 100%; color: var(--text-secondary); }
+.collection-bulk-options > .btn-danger { margin-left: auto; }
+@media (max-width: 768px) {
+  .collection-bulk-options > .btn-secondary { flex: 1 1 auto; }
+  .bulk-field .btn { flex-grow: 1; }
+  .collection-workbench .collection-table :is(th, td) { padding-inline: var(--space-2); overflow-wrap: anywhere; }
+  .collection-row-actions { margin-inline-start: 0; }
+}
 
 @media (max-width: 1024px) {
+  .bulk-edits { grid-template-columns: minmax(0, 1fr); }
   .quick-add-grid {
     grid-template-columns: 180px minmax(0, 1fr);
     gap: var(--space-4);
@@ -2638,43 +2716,6 @@ button.collection-card-trigger {
   overflow: hidden;
 }
 
-/* Mobile styles for navigation and tabs */
-@media (max-width: 768px) {
-  .app-container {
-    /* header owns the top inset now (it's sticky and covers the status bar) */
-    padding-top: 0 !important;
-    padding-left: calc(var(--space-3) + env(safe-area-inset-left, 0px)) !important;
-    padding-right: calc(var(--space-3) + env(safe-area-inset-right, 0px)) !important;
-  }
-  /* Sticky opaque header: stays put while content scrolls beneath it, and its
-     background extends up through the status-bar inset so page text never shows
-     behind the status bar. Full-bleed via negative margins that cancel the
-     container's horizontal padding. */
-  .app-header {
-    position: sticky;
-    top: 0;
-    z-index: 900;
-    background: var(--bg-primary);
-    margin-left: calc(-1 * (var(--space-3) + env(safe-area-inset-left, 0px))) !important;
-    margin-right: calc(-1 * (var(--space-3) + env(safe-area-inset-right, 0px))) !important;
-    margin-bottom: 0.35rem !important;
-    padding-left: calc(var(--space-3) + env(safe-area-inset-left, 0px)) !important;
-    padding-right: calc(var(--space-3) + env(safe-area-inset-right, 0px)) !important;
-    padding-top: calc(0.2rem + env(safe-area-inset-top, 0px)) !important;
-    padding-bottom: 0.3rem !important;
-  }
-  /* Compact the header on mobile so it doesn't eat vertical space. */
-  .logo-icon {
-    width: 28px !important;
-    height: 28px !important;
-  }
-  .logo-section .logo-text {
-    font-size: 1.15rem !important;
-  }
-  main {
-    margin-top: var(--space-1) !important;
-  }
-}
 
 @media (min-width: 769px) {
   .location-unsorted-col { --unsorted-text-min: 0.875rem; }
@@ -2759,9 +2800,6 @@ button.collection-card-trigger {
 
 @media (prefers-reduced-motion: reduce) {
 
-  .row-flash {
-    background-color: color-mix(in srgb, var(--accent-yellow) 25%, var(--bg-secondary));
-  }
 
   @starting-style {
     .toast { transform: translateX(-50%); }
@@ -2808,7 +2846,6 @@ button.collection-card-trigger {
   .dashboard-card-description { min-width: 0; }
   .dashboard-page .dashboard-card-price { grid-column: 2; text-align: left; }
   .dashboard-card-price .dashboard-card-meta { justify-content: flex-start; }
-  .dashboard-page .set-progress-header { flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 
   .deck-overview { min-width: 0; }
   .deck-gallery .btn, .deck-gallery .select-control { min-height: 44px; }

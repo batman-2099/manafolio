@@ -8,6 +8,7 @@ import en from '../locales/en.json';
 export async function runInspectorNavigationRegressions() {
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
   const originalFetch = window.fetch;
+  const originalConfirm = window.confirm;
   const originalAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div');
@@ -22,6 +23,10 @@ export async function runInspectorNavigationRegressions() {
   cards[0].number = '42★';
   cards[0].cardmarket_url = 'https://www.cardmarket.com/en/Magic/Products?idProduct=123';
   cards[2] = { ...cards[2], stack_entries: [{ ...cards[2], position: 10000, missing: 1 }, { ...cards[2], entry_id: 4, position: 2000, quantity: 1 }, { ...cards[2], entry_id: 5, quantity: 1, missing: 1 }] };
+  cards[1].purchase_price = 0;
+  cards[2].stack_entries[0].printing = 'Holofoil';
+  cards[2].stack_entries[1].printing = 'Holofoil';
+  cards[2].stack_entries[1].foil_treatment = 'surge';
   cards[2].stack_entries[0].deck_allocations = [
     { deck_id: 1, name: 'Sample reserved deck', quantity: 1, checked_out: true },
     { deck_id: 2, name: 'Sample pulled deck', quantity: 1, checked_out: false },
@@ -63,6 +68,14 @@ export async function runInspectorNavigationRegressions() {
   const previous = () => button(en['inspector.previousCard']);
   const next = () => button(en['inspector.nextCard']);
   const setDetails = () => [...host.querySelectorAll('p')].find(node => node.textContent.includes('Sample Set'));
+  const canUnload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const back = () => act(async () => {
+    const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+    window.history.back();
+    await popped;
+  });
+  const prompts = [];
+  window.confirm = message => { prompts.push(message); return false; };
   try {
     await act(async () => root.render(<Preview />));
     const manaPool = host.querySelector('a[href^="https://manapool.com/"]');
@@ -100,17 +113,38 @@ export async function runInspectorNavigationRegressions() {
     assert(host.querySelector('.stored-entry-status .card-deck-status-summary')?.textContent.includes('Pulled sample')
       && !host.textContent.includes('Reserved sample'), 'navigation must replace deck allocation details with the new entry');
     assert(!host.querySelector('.stored-entry-status .card-missing-status'), 'navigation must not retain another entry’s Missing tag');
+    assert(host.querySelector('.view-section').textContent.includes(en['priceCheck.normal']), 'normal printing is shown as nonfoil');
+    const price = label => [...host.querySelectorAll('.ci-info-col div')].find(node => node.textContent === label)?.nextElementSibling?.textContent;
+    assert(price(en['inspector.marketPrice']) === en['priceCheck.unavailable'] && price(en['inspector.purchaseValue']).endsWith('0.00'),
+      'an absent quote is unavailable while a zero purchase remains a real amount');
     await click(button(en['inspector.editCard']));
+    assert(!host.querySelector('#copy-value').placeholder && canUnload(), 'unpriced, untouched draft has no artificial quote or unload warning');
     const notes = host.querySelector('textarea');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(notes, 'Unsaved sample note');
+    const setNotes = value => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(notes, value);
       notes.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    await setNotes('Unsaved sample note');
+    assert(!canUnload(), 'dirty drafts guard reload');
+    await setNotes('');
+    assert(canUnload(), 'reverting the draft clears the warning');
+    await setNotes('Unsaved sample note');
+    const dialog = host.querySelector('dialog[open]');
+    await click(button(en['common.close']));
+    await click(dialog);
+    await act(async () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
+    await back();
+    await back();
+    assert(prompts.length === 5 && prompts.every(message => message === en['inspector.confirmDiscard']) && dialog.open,
+      'close, backdrop, Escape and repeated Back retain the draft when discard is declined');
     assert(previous().disabled && next().disabled, 'editing disables both directions');
     await click(next());
     assert(host.querySelector('textarea').value === 'Unsaved sample note', 'navigation cannot discard an edit');
     await click(button(en['common.cancel']));
+    assert(prompts.length === 5 && canUnload(), 'explicit cancellation discards without a second prompt');
     await click(button(en['inspector.favorite']));
+    await back();
+    assert(!canUnload() && prompts.length === 5, 'Back cannot interrupt a write or prompt to discard it');
     assert(next().matches(':disabled'), 'pending mutation blocks navigation');
     await click(next());
     assert(host.querySelector('.section-heading').textContent.includes('Sample 2'), 'pending write retains target');
@@ -123,6 +157,8 @@ export async function runInspectorNavigationRegressions() {
       'stored entries sort numerically by slot, with unpositioned copies last');
     assert(cards[2].stack_entries.map(entry => entry.entry_id).join() === '3,4,5', 'sorting must not mutate the source stack');
     const entryButton = id => choices[[4, 3, 5].indexOf(id)];
+    assert(entryButton(3).textContent.includes(en['card.unspecifiedFoil']) && /surge foil/i.test(entryButton(4).textContent)
+      && entryButton(5).textContent.includes(en['priceCheck.normal']), 'copy choices distinguish unspecified, treated and nonfoil finishes');
     assert(entryButton(3).querySelector('.card-missing-status')?.textContent === '3 of 3 Missing', 'missing entry counts all its copies');
     assert(!entryButton(4).querySelector('.card-missing-status'), 'available entry has no missing tag');
     assert(entryButton(5).querySelector('.card-missing-status')?.textContent === en['inspector.missing'], 'single missing entry shows the missing tag');
@@ -132,6 +168,7 @@ export async function runInspectorNavigationRegressions() {
     'entry chooser must put each deck name and its distinct allocation status inside the tag');
     assert(!entryButton(4).querySelector('.card-deck-status-summary'), 'unassigned entry must not inherit another entry’s deck tag');
     await click(entryButton(4));
+    assert(/surge foil/i.test(host.querySelector('.view-section').textContent), 'inspector retains the chosen treatment');
     assert(next().disabled && !previous().disabled, 'last aggregate member retains list boundary');
     await click(previous());
     await click(button(en['inspector.editCard']));
@@ -144,6 +181,24 @@ export async function runInspectorNavigationRegressions() {
     await closed;
     await act(async () => {});
     assert(!host.querySelector('dialog') && document.activeElement === trigger, 'close restores original trigger after multiple card changes');
+    assert(prompts.length === 5, 'saved quick changes and clean views do not prompt');
+    await act(async () => root.render(<Preview key="save" />));
+    await click(next());
+    await click(button(en['inspector.editCard']));
+    await click(host.querySelector('#isMissing'));
+    assert(!canUnload(), 'metadata changes alone guard the draft');
+    await click(button(en['inspector.saveChanges']));
+    const saved = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+    await act(async () => settle());
+    await saved;
+    assert(!host.querySelector('dialog') && canUnload() && updates === 2 && prompts.length === 5, 'saving closes without a discard prompt or lingering guard');
+    await act(async () => root.render(<Preview key="discard" />));
+    await click(next());
+    await click(button(en['inspector.editCard']));
+    await click(host.querySelector('#isMissing'));
+    window.confirm = message => { prompts.push(message); return true; };
+    await back();
+    assert(prompts.length === 6 && !host.querySelector('dialog') && canUnload() && updates === 2, 'confirmed Back discards metadata without a write or lingering guard');
     await act(async () => root.render(<CardInspectorModal card={{ ...cards[1], subtypes: ['Token'], image_url: '/logo.svg?native-front', image_url_back: '/logo.svg?native-back', name_back: 'Phyrexian' }} onClose={() => {}} />));
     const nativeFaces = host.querySelectorAll('.ci-image-col .ci-image-wrap');
     assert(nativeFaces.length === 2 && nativeFaces[1].querySelector('img').alt === 'Phyrexian', 'native token back is visible without an explicit reverse ID');
@@ -170,6 +225,7 @@ export async function runInspectorNavigationRegressions() {
     host.remove();
     trigger.remove();
     window.fetch = originalFetch;
+    window.confirm = originalConfirm;
     globalThis.IS_REACT_ACT_ENVIRONMENT = originalAct;
   }
 }

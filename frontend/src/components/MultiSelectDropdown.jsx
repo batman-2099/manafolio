@@ -61,7 +61,9 @@ export default function MultiSelectDropdown({ label, options, value, onChange, a
       : t('bulk.selected', { count: value.length });
 
   return (
-    <div ref={ref} style={{ position: 'relative', zIndex: open ? 100 : 0 }} onKeyDown={(event) => {
+    <div ref={ref} style={{ position: 'relative', zIndex: open ? 100 : 0 }} onBlur={event => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }} onKeyDown={(event) => {
       if (open && event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();

@@ -2,13 +2,13 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react
 import './CatalogueWorkbench.css';
 import { Camera, RefreshCw, AlertTriangle, X, Zap, ZapOff, Settings, ScanLine, ListFilter, Layers, Search } from 'lucide-react';
 import { getCardDisplayName } from '../utils/langHelper';
-import { priceText } from '../utils/formatPrice';
+import { marketPriceText, priceText } from '../utils/formatPrice';
 import { resolveCardPrice, getPrintingPrice } from '../utils/resolveCardPrice';
 import { CONDITIONS, getPrintings, BASE_PRINTINGS, decodePrinting, encodePrinting } from '../utils/cardOptions';
 import CardEntryFields from './CardEntryFields';
 import { pairedCardName, reverseFace } from '../utils/tokenFaces';
 import { useReverseTokenPrompt } from '../utils/useReverseTokenPrompt';
-import { getPrintingBadgeLabel } from '../utils/cardPrinting';
+import { finishLabel } from '../utils/cardPrinting';
 import Modal from './Modal';
 import { useBackGuard } from '../utils/useBackGuard';
 import { langName, langCode, getLanguagesForGame } from '../utils/languages';
@@ -2736,7 +2736,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
                     <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text-primary)' }}>#{card.number}</div>
                     <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{card.set_name}</div>
                     <LangFallbackNote card={card} priceCheck={priceCheck} />
-                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--accent-yellow)', marginTop: '0.2rem' }}>{priceCheck && !(card.price_trend > 0) ? t('priceCheck.unavailable') : priceText(card.price_trend, card.price_currency)}</div>
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--accent-yellow)', marginTop: '0.2rem' }}>{marketPriceText(card.price_trend, card.price_currency, t)}</div>
                   </div>
                 </button>
               ))}
@@ -2809,7 +2809,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
               <div className="scan-review-details">
                 <h3>{pairedCardName(draft)}</h3>
                 <p>{draft.set_name} · #{draft.number}</p>
-                <p>{draft.quantity}× · {draft.condition} · {getPrintingBadgeLabel(draft.printing, draft.foil_treatment) || draft.printing} · {draft.language}</p>
+                <p>{draft.quantity}× · {draft.condition} · {finishLabel(draft.printing, draft.foil_treatment, t)} · {draft.language}</p>
                 <p>{t('card.purchasePrice')}: {priceText(draft.purchase_price, draft.price_currency)}</p>
               </div>
               <div className="scan-review-actions">
@@ -2906,12 +2906,12 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
                     className="quick-add-preview-img"
                   />
                   <div className="quick-add-preview-info">
-                    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>TCG Market ({printing})</div>
+                    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('search.tcgMarketPrice', { printing: getPrintings().find(option => option.value === printing)?.label ?? printing })}</div>
                     <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--accent-yellow)', margin: '0.1rem 0' }}>
-                      {priceText(resolveCardPrice(selectedCard, printing), selectedCard.price_currency)}
+                      {marketPriceText(resolveCardPrice(selectedCard, printing), selectedCard.price_currency, t)}
                     </div>
                     <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-                      Rarity: <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{selectedCard.rarity || 'Common'}</span>
+                      {t('search.rarityLabel')} <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{selectedCard.rarity || t('shared.rarityCommon')}</span>
                     </div>
                   </div>
                 </div>

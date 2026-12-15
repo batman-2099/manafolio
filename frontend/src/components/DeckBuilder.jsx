@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { Plus, Minus, Trash2, Copy, X, ChevronLeft, Play, BarChart2, Search, LogOut, PackageCheck, LayoutGrid, List, Download, Upload, Eye, Filter, CheckCircle, AlertTriangle, Layers, Zap, Swords, SlidersHorizontal, FolderPlus, FileText, MapPin, Share2 } from 'lucide-react';
+import { Plus, Minus, Trash2, Copy, X, ChevronLeft, Play, BarChart2, Search, LogOut, PackageCheck, LayoutGrid, List, Download, Upload, Filter, CheckCircle, AlertTriangle, Layers, Zap, Swords, SlidersHorizontal, FolderPlus, FileText, MapPin, Share2 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { shuffleArray } from '../utils/shuffle';
 import { displayName } from '../utils/languages';
@@ -10,7 +10,7 @@ import { ownedImportIndex, findOwnedImportCard, buildDeckExport, parseDeckLine }
 import { deckContainers } from '../utils/deckContainers';
 import { getSlotNumber } from '../utils/getSlotNumber';
 import { isGameEnabled } from '../utils/games';
-import { MTG_FORMATS } from '../utils/cardOptions';
+import { MTG_FORMATS, defaultDeckSize } from '../utils/cardOptions';
 import { preconFormat } from '../utils/preconFormat';
 import CardImage from './CardImage';
 import { useT } from '../utils/i18n';
@@ -38,17 +38,37 @@ const isBasicLand = (card, game = 'mtg') => {
 const deckCountByName = (deckCards, name) =>
   (deckCards || []).filter(c => c.name === name).reduce((s, c) => s + c.quantity, 0);
 
-// Initial and reset values for deck creation.
-const NEW_DECK_DEFAULTS = { format: 'Commander / EDH', targetSize: 100 };
+const DEFAULT_FORMAT = 'Commander / EDH';
+const deckTargetSize = deck => deck.target_size || defaultDeckSize(deck.format || DEFAULT_FORMAT);
+const printingLabel = card => `${displayName(card)}${card.set_name ? ` · ${card.set_name}` : ''}${card.number != null ? ` #${card.number}` : ''}`;
+
+function DeckInventory({ value, onChange, checkedOut }) {
+  const { t } = useT();
+  return (
+    <fieldset className="deck-inventory">
+      <legend>{t('deck.inventoryType')}</legend>
+      <div className="sub-nav-tabs">
+        {[['collection', 'deck.physical'], ['arena', 'deck.arena'], ['graveyard', 'collection.graveyard']].map(([type, label]) => (
+          <label key={type} className={`sub-nav-tab ${value === type ? 'active' : ''}`}>
+            <input type="radio" name="deck-inventory" value={type} checked={value === type} onChange={() => onChange(type)}
+              disabled={checkedOut && type === 'graveyard'} aria-describedby={checkedOut ? 'deck-inventory-hint' : undefined} />
+            {t(label)}
+          </label>
+        ))}
+      </div>
+      {checkedOut && <p id="deck-inventory-hint">{t('deck.returnBeforeEditing')}</p>}
+    </fieldset>
+  );
+}
 
 const deckEditorState = (deck) => ({
   name: deck.name.trim(),
   description: deck.description || '',
   notes: deck.notes || '',
-  format: deck.format || NEW_DECK_DEFAULTS.format,
+  format: deck.format || DEFAULT_FORMAT,
   category: deck.category || 'Competitive',
   accent_color: deck.accent_color || '#eab308',
-  target_size: Number(deck.target_size || NEW_DECK_DEFAULTS.targetSize),
+  target_size: Number(deckTargetSize(deck)),
   inventory_type: deck.inventory_type || 'collection',
   cards: deck.cards.map(card => ({
     card_id: card.id, quantity: card.quantity, pulled: deck.inventory_type === 'collection' && !!card.checked_out,
@@ -83,13 +103,19 @@ const formatCardLocations = (locations, t) => {
 
 const locationCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+const LAND_LABELS = {
+  Plains: 'theme.mana-white', Island: 'theme.mana-blue', Swamp: 'theme.mana-black',
+  Mountain: 'theme.mana-red', Forest: 'theme.mana-green',
+};
+const BASIC_LAND_TYPES = Object.keys(LAND_LABELS);
+
 const DECK_DISTRIBUTION_COLORS = {
   Creature: 'var(--accent-green)', Land: 'var(--chart-series-5)', Instant: 'var(--chart-series-6)', Sorcery: 'var(--accent-blue)',
   Enchantment: 'var(--text-negative)', Artifact: 'var(--chart-colorless)', Planeswalker: 'var(--chart-series-7)', Battle: 'var(--chart-series-8)',
   White: 'var(--chart-white)', Blue: 'var(--accent-blue)', Black: 'var(--chart-series-5)', Red: 'var(--text-negative)',
   Green: 'var(--accent-green)', Colorless: 'var(--chart-colorless)',
-  'Land (Plains)': 'var(--chart-white)', 'Land (Island)': 'var(--accent-blue)', 'Land (Swamp)': 'var(--chart-series-5)',
-  'Land (Mountain)': 'var(--text-negative)', 'Land (Forest)': 'var(--accent-green)', 'Land (Nonbasic)': 'var(--chart-series-6)',
+  Plains: 'var(--chart-white)', Island: 'var(--accent-blue)', Swamp: 'var(--chart-series-5)',
+  Mountain: 'var(--text-negative)', Forest: 'var(--accent-green)', Nonbasic: 'var(--chart-series-6)',
 };
 
 const CARD_GROUP_LABELS = {
@@ -114,10 +140,11 @@ const MANA_SYMBOLS = [
 ];
 
 function ManaCounts({ deck }) {
+  const { t } = useT();
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
       {MANA_SYMBOLS.map(([field, name, x]) => deck[field] > 0 && (
-        <span key={field} title={`${deck[field]} ${name} card${deck[field] === 1 ? '' : 's'}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '1px' }}>
+        <span key={field} title={`${t(`dash.color.${name}`)}: ${t('admin.userCards', { count: deck[field] })}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '1px' }}>
           <svg aria-hidden="true" width="16" height="16" viewBox={x === null ? '0 0 100 100' : `${x - 50} 0 100 100`}>
             {x === null ? <>
               <circle cx="50" cy="50" r="50" fill="#CAC5C0" />
@@ -132,9 +159,13 @@ function ManaCounts({ deck }) {
 }
 
 function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialDeckId }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [decks, setDecks] = useState([]);
   const [activeDeck, setActiveDeck] = useState(null);
+  const galleryHeading = useRef(null);
+  const editorHeading = useRef(null);
+  const toolsHeading = useRef(null);
+  const returnDeckId = useRef(null);
   const [savedEditorState, setSavedEditorState] = useState(null);
   const savedDeckCards = useRef([]);
   const [cardMovePrompt, setCardMovePrompt] = useState(null);
@@ -152,7 +183,6 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     const scale = Number(localStorage.getItem('card_default_scale'));
     return scale >= 0.6 && scale <= 2.5 ? scale : 1.5;
   });
-  const deckListImageScale = 1 + Math.max(0, deckCardScale - 1) * 0.25;
   const [previewCard, setPreviewCard] = useState(null);
   const [cardSources, setCardSources] = useState(null);
   const [sourceRetry, setSourceRetry] = useState(0);
@@ -174,9 +204,15 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   const [newDeckName, setNewDeckName] = useState('');
   const [newDeckDesc, setNewDeckDesc] = useState('');
   const [newDeckInventoryType, setNewDeckInventoryType] = useState('collection');
-  const [newDeckFormat, setNewDeckFormat] = useState(NEW_DECK_DEFAULTS.format);
+  const [newDeckFormat, setNewDeckFormat] = useState(DEFAULT_FORMAT);
   const [newDeckCategory, setNewDeckCategory] = useState('Competitive');
-  const [newDeckTargetSize, setNewDeckTargetSize] = useState(String(NEW_DECK_DEFAULTS.targetSize));
+  const [newDeckTargetSize, setNewDeckTargetSize] = useState(defaultDeckSize(DEFAULT_FORMAT));
+  const sizeEdited = useRef(false);
+  const applyDeckPreset = (format, size = defaultDeckSize(format)) => {
+    sizeEdited.current = false;
+    setNewDeckFormat(format);
+    setNewDeckTargetSize(size);
+  };
   const [newDeckImportText, setNewDeckImportText] = useState('');
   const [newDeckImportFormat, setNewDeckImportFormat] = useState('plain');
   const manaBoxFileRef = useRef(null);
@@ -423,6 +459,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
 
   const leaveDeck = () => {
     if (!confirmLeaveEditor()) return false;
+    returnDeckId.current = activeDeck?.id ?? failedReload.id;
     deckDetailsRequest.current++;
     searchRequest.current++;
     setSearching(false);
@@ -438,6 +475,18 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     setFailedReload(null);
     fetchDecks();
   };
+
+  useLayoutEffect(() => {
+    if (editorHeading.current) {
+      editorHeading.current.focus({ preventScroll: true });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    } else if (returnDeckId.current != null) {
+      const trigger = document.getElementById(`deck-open-${returnDeckId.current}`) || galleryHeading.current;
+      trigger.focus({ preventScroll: true });
+      trigger.scrollIntoView({ block: 'center', behavior: 'instant' });
+      returnDeckId.current = null;
+    }
+  }, [activeDeck?.id, failedReload]);
 
   useLayoutEffect(() => {
     if (!navigationGuardRef) return;
@@ -486,10 +535,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
       setNewDeckArchidekt({ url, card_count: data.card_count });
       setNewDeckName(data.name);
       setNewDeckDesc(data.description || '');
-      if (data.commander) {
-        setNewDeckFormat('Commander / EDH');
-        setNewDeckTargetSize('100');
-      }
+      if (data.commander) applyDeckPreset(DEFAULT_FORMAT);
       setNewDeckPreconFile('');
       setNewDeckImportText('');
       setNewDeckImportFormat('plain');
@@ -508,9 +554,8 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     setCreateDeckError(null);
     setNewDeckName('');
     setNewDeckDesc('');
-    setNewDeckFormat(NEW_DECK_DEFAULTS.format);
+    applyDeckPreset(DEFAULT_FORMAT);
     setNewDeckCategory('Competitive');
-    setNewDeckTargetSize(String(NEW_DECK_DEFAULTS.targetSize));
     setNewDeckImportText('');
     setNewDeckImportFormat('plain');
     setNewDeckPreconFile('');
@@ -1351,9 +1396,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
         const subs = c.subtypes || [];
         const isLand = subs.includes('Land') || c.supertype === 'Land' || cardGroup(c) === 'Land';
         if (isLand) {
-          const basicLandTypes = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
-          const foundType = basicLandTypes.find(t => subs.includes(t) || c.name.includes(t));
-          const label = foundType ? `Land (${foundType})` : 'Land (Nonbasic)';
+          const label = BASIC_LAND_TYPES.find(type => subs.includes(type) || c.name.includes(type)) || 'Nonbasic';
           map[label] = (map[label] || 0) + c.quantity;
         } else {
           const colors = c.colors || c.types || [];
@@ -1377,7 +1420,8 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   const commanderChoices = activeDeck?.cards
     .filter(card => ['Creature', 'Planeswalker'].includes(cardGroup(card)) || card.id === activeDeck.commander_card_id)
     .sort((a, b) => displayName(a).localeCompare(displayName(b))) || [];
-  const targetDeckCardsCount = activeDeck?.target_size || 60;
+  const targetDeckCardsCount = activeDeck && deckTargetSize(activeDeck);
+  const cardProgress = (total, target) => `${total.toLocaleString(locale)} / ${t('admin.userCards', { count: target })}`;
   const supertypeData = getSupertypeChartData();
   const colorData = getColorChartData();
   const manaCurveData = getManaCurveData();
@@ -1396,9 +1440,9 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     const matchesGame = isGameEnabled(deck.game);
 
     let matchesStatus = true;
-    if (deckStatusFilter === 'ready') matchesStatus = deck.total_cards === (deck.target_size || 60) && !(deck.missing_cards > 0);
+    if (deckStatusFilter === 'ready') matchesStatus = deck.total_cards === deckTargetSize(deck) && !(deck.missing_cards > 0);
     else if (deckStatusFilter === 'missing') matchesStatus = deck.missing_cards > 0;
-    else if (deckStatusFilter === 'in_progress') matchesStatus = (deck.total_cards || 0) < (deck.target_size || 60);
+    else if (deckStatusFilter === 'in_progress') matchesStatus = (deck.total_cards || 0) < deckTargetSize(deck);
     else if (deckStatusFilter === 'in_play') matchesStatus = !!deck.checked_out;
 
     return matchesSearch && matchesGame && matchesStatus;
@@ -1456,7 +1500,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                         ) : (
                           <p style={{ color: 'var(--text-secondary)' }}>{t(activeDeck.cards.length ? 'deck.sourcesEmpty' : 'shared.noCards')}</p>
                         )}
-                        {unavailableCopies > 0 && <p style={{ marginTop: '0.75rem', color: 'var(--accent-yellow)', fontSize: 'var(--text-md)' }}>{t('deck.unavailableCopies', { count: unavailableCopies })}</p>}
+                        {unavailableCopies > 0 && <p style={{ marginTop: '0.75rem', color: 'var(--text-negative)', fontSize: 'var(--text-md)' }}>{t('deck.unavailableCopies', { count: unavailableCopies })}</p>}
                       </>
                     )}
                   </section>
@@ -1470,7 +1514,9 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     <ul className="deck-distribution">
                       {colorData.map(entry => (
                         <li key={entry.name} style={{ '--distribution-color': DECK_DISTRIBUTION_COLORS[entry.name] || 'var(--accent-yellow)' }}>
-                          <span>{entry.name}</span>
+                          <span>{LAND_LABELS[entry.name] ? `${t('mtgDeck.lands')} (${t(LAND_LABELS[entry.name])})`
+                            : entry.name === 'Nonbasic' ? t('deck.nonbasicLands')
+                            : MANA_SYMBOLS.some(([, color]) => color === entry.name) ? t(`dash.color.${entry.name}`) : entry.name}</span>
                           <strong>{entry.value}</strong>
                           <span className="deck-distribution-track" aria-hidden="true">
                             <span style={{ width: `${entry.value / totalDeckCardsCount * 100}%` }} />
@@ -1610,7 +1656,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                       <option value="">{t('deck.noCommander')}</option>
                       {commanderChoices.map(card => (
                         <option key={card.id} value={card.id}>
-                          {displayName(card)}{card.set_name ? ` · ${card.set_name}` : ''}{card.number ? ` #${card.number}` : ''}
+                          {printingLabel(card)}
                         </option>
                       ))}
                     </select>
@@ -1667,10 +1713,10 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
           {/* Top Banner Header & Primary Action */}
           <div className="deck-gallery-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
             <div>
-              <h2 style={{ fontSize: 'var(--text-xl)', color: 'var(--text-strong)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+              <h1 ref={galleryHeading} tabIndex={-1} style={{ fontSize: 'var(--text-xl)', color: 'var(--text-strong)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
                 <Layers size={22} style={{ color: 'var(--accent-yellow)' }} />
                 {t('deck.vaultTitle')}
-              </h2>
+              </h1>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
               <button type="button" className="btn btn-secondary" onClick={() => setShowAcquisitionPlanner(true)}>{t('planner.title')}</button>
@@ -1815,7 +1861,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
             /* --- GRID VIEW --- */
             <div className="deck-overview-grid">
               {filteredDecks.map(deck => {
-                const targetSize = deck.target_size || 60;
+                const targetSize = deckTargetSize(deck);
                 const totalCards = deck.total_cards || 0;
                 const isComplete = totalCards >= targetSize;
                 const hasMissingCards = deck.missing_cards > 0;
@@ -1839,7 +1885,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                         <span>{t('deck.inPlay')}</span>
                         {deck.checked_out_at && (
                           <span style={{ marginLeft: 'auto', opacity: 0.8, fontWeight: 600 }}>
-                            since {new Date(deck.checked_out_at).toLocaleDateString()}
+                            {t('deck.since', { date: new Date(deck.checked_out_at).toLocaleDateString(locale) })}
                           </span>
                         )}
                       </div>
@@ -1850,7 +1896,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                             <h3 style={{ color: 'var(--text-strong)', fontSize: 'var(--text-lg)', fontWeight: 700, margin: 0, letterSpacing: '-0.01em' }}>
-                              <button type="button" className="deck-name-button" onClick={event => { event.stopPropagation(); loadDeckDetails(deck.id); }}>{deck.name}</button>
+                              <button type="button" id={`deck-open-${deck.id}`} className="deck-name-button" onClick={event => { event.stopPropagation(); loadDeckDetails(deck.id); }}>{deck.name}</button>
                             </h3>
                             <span style={{
                               fontSize: 'var(--text-sm)',
@@ -1927,7 +1973,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                       </div>
 
                       <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-md)', marginTop: '0.6rem', minHeight: '34px', lineHeight: '1.4' }}>
-                        {deck.description || 'No description provided.'}
+                        {deck.description || '—'}
                       </p>
                       <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)', marginTop: '0.4rem', fontVariantNumeric: 'tabular-nums' }}>
                         {t('deck.recordSummary', { wins: deck.wins ?? 0, losses: deck.losses ?? 0 })}
@@ -1939,7 +1985,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--text-sm)' }}>
                         <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{t('deck.cardCapacity')}</span>
                         <span style={{ color: isComplete ? 'var(--accent-green)' : 'var(--text-strong)', fontWeight: 700 }}>
-                          {totalCards} / {targetSize} Cards ({percent}%)
+                          {cardProgress(totalCards, targetSize)} ({percent}%)
                         </span>
                       </div>
                       <div style={{ width: '100%', height: '6px', background: 'var(--surface-3)', borderRadius: '3px', overflow: 'hidden' }}>
@@ -1958,7 +2004,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     {/* Card Footer Actions */}
                     <div className="deck-overview-card-footer">
                       <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-                        Created {new Date(deck.created_at).toLocaleDateString()}
+                        {t('deck.createdOn', { date: new Date(deck.created_at).toLocaleDateString(locale) })}
                       </span>
 
                       <div className="deck-overview-actions" style={{ display: 'flex', gap: '0.4rem' }}>
@@ -1969,7 +2015,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                             onClick={(e) => { e.stopPropagation(); handleReturn(deck); }}
                             disabled={checkingOut}
                           >
-                            <PackageCheck size={12} /> Return
+                            <PackageCheck size={12} /> {t('deck.return')}
                           </button>
                         ) : (
                           <button
@@ -1978,7 +2024,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                             onClick={(e) => { e.stopPropagation(); handleCheckout(deck); }}
                             disabled={checkingOut}
                           >
-                            <LogOut size={12} /> Checkout
+                            <LogOut size={12} /> {t('deck.checkout')}
                           </button>
                         ))}
 
@@ -2022,7 +2068,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                 </thead>
                 <tbody>
                   {filteredDecks.map(deck => {
-                    const targetSize = deck.target_size || 60;
+                    const targetSize = deckTargetSize(deck);
                     const totalCards = deck.total_cards || 0;
                     const isComplete = totalCards >= targetSize;
                     const percent = Math.min(100, Math.round((totalCards / targetSize) * 100));
@@ -2037,7 +2083,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                       >
                         <td data-label={t('deck.deckName')} style={{ padding: '0.75rem 1rem' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <button type="button" className="deck-name-button" onClick={event => { event.stopPropagation(); loadDeckDetails(deck.id); }}>{deck.name}</button>
+                            <button type="button" id={`deck-open-${deck.id}`} className="deck-name-button" onClick={event => { event.stopPropagation(); loadDeckDetails(deck.id); }}>{deck.name}</button>
                           </div>
                         </td>
                         <td data-label={t('deck.format')} style={{ padding: '0.75rem 1rem' }}>
@@ -2071,7 +2117,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                         <td data-label={t('deck.colCapacity')} style={{ padding: '0.75rem 1rem', width: '160px' }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                             <div style={{ fontWeight: 700, color: isComplete ? 'var(--accent-green)' : 'var(--text-strong)' }}>
-                              {totalCards} / {targetSize} Cards
+                              {cardProgress(totalCards, targetSize)}
                             </div>
                             <div style={{ width: '100%', height: '4px', background: 'var(--surface-3)', borderRadius: '2px', overflow: 'hidden' }}>
                               <div style={{ height: '100%', width: `${percent}%`, background: isComplete ? 'var(--accent-green)' : 'var(--accent-blue)' }} />
@@ -2144,15 +2190,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                   {t('deck.deckName')}
                   <input className="input-control" value={deckDraft.name} onChange={(event) => setDeckDraft({ ...deckDraft, name: event.target.value })} />
                 </label>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--text-strong)', marginBottom: '0.4rem', display: 'block' }}>{t('deck.inventoryType')}</label>
-                  <div className="sub-nav-tabs" style={{ margin: 0 }}>
-                    <button type="button" className={`sub-nav-tab ${deckDraft.inventory_type === 'collection' ? 'active' : ''}`} onClick={() => setDeckDraft({ ...deckDraft, inventory_type: 'collection' })}>{t('deck.physical')}</button>
-                    <button type="button" className={`sub-nav-tab ${deckDraft.inventory_type === 'arena' ? 'active' : ''}`} onClick={() => setDeckDraft({ ...deckDraft, inventory_type: 'arena' })}>{t('deck.arena')}</button>
-                    <button type="button" className={`sub-nav-tab ${deckDraft.inventory_type === 'graveyard' ? 'active' : ''}`} disabled={!!activeDeck.checked_out} aria-describedby={activeDeck.checked_out ? 'deck-inventory-hint' : undefined} onClick={() => setDeckDraft({ ...deckDraft, inventory_type: 'graveyard' })}>{t('collection.graveyard')}</button>
-                  </div>
-                  {!!activeDeck.checked_out && <p id="deck-inventory-hint" style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-md)', marginTop: '0.5rem' }}>{t('deck.returnBeforeEditing')}</p>}
-                </div>
+                <DeckInventory value={deckDraft.inventory_type} checkedOut={!!activeDeck.checked_out} onChange={inventory_type => setDeckDraft({ ...deckDraft, inventory_type })} />
                 <div className="deck-format-fields">
                   <label className="form-group" style={{ margin: 0 }}>
                     {t('deck.format')}
@@ -2192,93 +2230,22 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                 <ChevronLeft size={16} />
               </button>
               <div>
-                <h2 style={{ fontSize: 'var(--text-lg)', color: 'var(--text-strong)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h1 ref={editorHeading} tabIndex={-1} style={{ fontSize: 'var(--text-lg)', color: 'var(--text-strong)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', margin: 0 }}>
                   {activeDeck.name}
                   {activeDeck.inventory_type === 'graveyard' && <span style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)' }}>{t('collection.graveyard')}</span>}
                   <span style={{ fontSize: 'var(--text-md)', color: totalDeckCardsCount === targetDeckCardsCount ? 'var(--accent-green)' : 'var(--accent-yellow)', fontWeight: 600 }}>
-                    ({totalDeckCardsCount}/{targetDeckCardsCount} cards)
+                    ({cardProgress(totalDeckCardsCount, targetDeckCardsCount)})
                   </span>
                   {hasUnsavedChanges && <span role="status" style={{ fontSize: 'var(--text-sm)', color: 'var(--accent-yellow)' }}>{t('deck.unsavedChanges')}</span>}
-                </h2>
+                </h1>
               </div>
             </div>
 
-            <div className="deck-tools">
-              {['collection', 'graveyard'].includes(activeDeck.inventory_type) && (
-                <div>
-                  <button
-                    className="btn btn-secondary"
-                    disabled={editorBusy || savingRecord || searching || hasUnsavedChanges || !!deckDraft || !activeDeck.cards.length}
-                    aria-describedby={hasUnsavedChanges ? 'deck-container-save-first' : undefined}
-                    onClick={() => setShowDeckContainerModal(true)}
-                    style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minHeight: '44px' }}
-                  >
-                    <FolderPlus size={14} aria-hidden="true" /> {t('deck.createContainer')}
-                  </button>
-                  {hasUnsavedChanges && <p id="deck-container-save-first" style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', margin: '0.25rem 0 0' }}>{t('deck.saveFirst')}</p>}
-                </div>
-              )}
-              <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={() => setShowHistory(true)}>{t('history.title')}</button>
-                <button className="btn btn-secondary" onClick={startSimulator} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                  <Play size={14} /> Draw Simulator
-                </button>
-              <button
-                className="btn btn-secondary"
-                disabled={editorBusy || searching}
-                onClick={() => setDeckDraft({
-                  name: activeDeck.name,
-                  description: activeDeck.description || '',
-                  format: activeDeck.format || NEW_DECK_DEFAULTS.format,
-                  category: activeDeck.category || 'Competitive',
-                  accent_color: activeDeck.accent_color || '#eab308',
-                  target_size: activeDeck.target_size || NEW_DECK_DEFAULTS.targetSize,
-                  inventory_type: activeDeck.inventory_type || 'collection'
-                })}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-              >
-                <SlidersHorizontal size={14} /> {t('deck.editProperties')}
-              </button>
-              <button
-                className="btn btn-secondary"
-                onClick={() => { setExportCopyStatus(''); setShowExportModal(true); }}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                title={t('deck.exportHint')}
-              >
-                <Upload size={14} /> Export
-              </button>
-              <button
-                className="btn btn-secondary"
-                disabled={editorBusy}
-                onClick={() => setShowImportModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                title={t('deck.importHint')}
-              >
-                <Download size={14} /> Import
-              </button>
-              {activeDeck.game === 'mtg' && activeDeck.inventory_type !== 'graveyard' && (
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    if (hasUnsavedChanges) return showToast(t('deck.saveFirst'), 'error');
-                    setAiSourceDeck(activeDeck);
-                    setShowAiBuilder(true);
-                  }}
-                  disabled={editorBusy || savingRecord}
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                >
-                  <Zap size={14} /> {t('aiDeck.improve')}
-                </button>
-              )}
-              {activeDeck.game === 'mtg' && (
-                <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={event => {
-                  shareTriggerRef.current = event.currentTarget;
-                  setShowShareModal(true);
-                }}>
-                  <Share2 size={14} aria-hidden="true" /> {t('deck.share')}
-                </button>
-              )}
-            </div>
             <div className="deck-primary-actions">
+              <button type="button" className="btn btn-secondary" onClick={() => {
+                toolsHeading.current.focus({ preventScroll: true });
+                toolsHeading.current.scrollIntoView({ behavior: 'instant' });
+              }}>{t('deck.tools')}</button>
               {/* Checkout / Return button */}
               {activeDeck.inventory_type === 'collection' && (activeDeck.checked_out ? (
                 <button
@@ -2287,7 +2254,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                   disabled={editorBusy}
                   style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', border: '1px solid var(--border-glass)', color: 'var(--accent-yellow)' }}
                 >
-                  <PackageCheck size={14} /> Return to Storage
+                  <PackageCheck size={14} /> {t('wizard.checkin.title')}
                 </button>
               ) : (
                 <button
@@ -2296,7 +2263,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                   disabled={editorBusy}
                   style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
                 >
-                  <LogOut size={14} /> Check Out for Play
+                  <LogOut size={14} /> {t('deck.checkOutForPlay')}
                 </button>
               ))}
               <button className="btn btn-primary" disabled={!hasUnsavedChanges || editorBusy || savingRecord || searching || !!deckDraft} onClick={() => handleSaveDeck()}>{t(savingDeck ? 'deck.saving' : 'common.save')}</button>
@@ -2328,7 +2295,6 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
             </div>
           )}
 
-          {deckSummary}
           <div className="deck-editing-workspace">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', minWidth: 0 }}>
               
@@ -2338,7 +2304,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                 {/* Search & Quick Add to Deck */}
                 <div className="glass-panel">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <h3 style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', margin: 0 }}>{t('deck.addCardsTitle')}</h3>
+                    <h2 style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', margin: 0 }}>{t('deck.addCardsTitle')}</h2>
                   </div>
                   <form onSubmit={handleSearchCards} className="deck-search-form">
                     <input
@@ -2398,18 +2364,15 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
 
                           return (
                             <div key={card.id} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, padding: '0.5rem', background: 'var(--surface-1)', borderRadius: '4px', border: '1px solid var(--border-glass)', gap: '0.5rem' }}>
-                              <button type="button" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', cursor: 'pointer', minWidth: 0, padding: 0, border: 0, background: 'transparent', textAlign: 'left' }} onClick={() => setPreviewCard(card)} aria-label={`${t('deck.previewArt')}: ${displayName(card)}`}>
+                              <button type="button" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', cursor: 'pointer', minWidth: 0, padding: 0, border: 0, background: 'transparent', textAlign: 'left' }} onClick={() => setPreviewCard(card)} aria-label={`${t('deck.previewArt')}: ${printingLabel(card)}`}>
                                 <CardImage card={card} loading="lazy" style={{ width: '100%', aspectRatio: '5 / 7', objectFit: 'contain', borderRadius: '4px' }} />
                                 <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, width: '100%' }}>
                                   <span style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', overflowWrap: 'anywhere' }}>{displayName(card)} ({card.set_name} • #{card.number})</span>
-                                  <span style={{ fontSize: 'var(--text-sm)', color: isAtMaxOwned ? 'var(--accent-red)' : 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Owned: {ownedQty} | In Deck: {qtyInDeck}</span>
+                                  <span style={{ fontSize: 'var(--text-sm)', color: isAtMaxOwned ? 'var(--text-negative)' : 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{t('completion.owned')}: {ownedQty} | {t('loc.inDeck')}: {qtyInDeck}</span>
                                 </div>
                               </button>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem', marginTop: 'auto' }}>
-                                <button className="btn btn-secondary btn-icon-only" style={{ padding: '0.2rem' }} onClick={() => setPreviewCard(card)} title={t('deck.previewArt')}>
-                                  <Eye size={12} />
-                                </button>
-                                <button className="btn btn-primary btn-icon-only" style={{ padding: '0.2rem' }} disabled={disabledAdd} onClick={() => handleAddCardToDeck(card)} title={isAtRuleMax ? "4-copy limit reached" : isAtMaxOwned ? "Not enough owned copies" : "Add to deck"}>
+                                <button className="btn btn-primary btn-icon-only" style={{ padding: '0.2rem' }} disabled={disabledAdd} onClick={() => handleAddCardToDeck(card)} aria-label={`${t('deck.addToDeck')}: ${printingLabel(card)}`} title={t(isAtRuleMax ? 'deck.importCopyLimit' : isAtMaxOwned ? 'wizard.notEnoughCopies' : 'deck.addToDeck')}>
                                   <Plus size={12} />
                                 </button>
                               </div>
@@ -2423,9 +2386,9 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                 {/* Deck Cards Header & Display Mode Toggle */}
                 <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                    <h3 className="deck-cards-heading" style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', margin: 0 }}>
-                      Deck Cards ({totalDeckCardsCount} / {targetDeckCardsCount})
-                    </h3>
+                    <h2 className="deck-cards-heading" style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', margin: 0 }}>
+                      {t('sharedDeck.cards')} ({totalDeckCardsCount} / {targetDeckCardsCount})
+                    </h2>
                     <div className="deck-display-controls">
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'var(--surface-1)', padding: '2px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-glass)' }}>
                       <button
@@ -2435,7 +2398,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                         onClick={() => setCardDisplayMode('list')}
                         aria-pressed={cardDisplayMode === 'list'}
                       >
-                        <List size={12} /> List
+                        <List size={12} /> {t('deck.listView')}
                       </button>
                       <button
                         type="button"
@@ -2444,7 +2407,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                         onClick={() => setCardDisplayMode('grid')}
                         aria-pressed={cardDisplayMode === 'grid'}
                       >
-                        <LayoutGrid size={12} /> Grid
+                        <LayoutGrid size={12} /> {t('deck.gridView')}
                       </button>
                     </div>
                       <div style={{ display: 'flex', background: 'var(--surface-1)', padding: '2px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-glass)' }}>
@@ -2495,116 +2458,128 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
 
                       return (
                         <div key={supertype} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                          <h4 style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-glass)', paddingBottom: '0.25rem', display: 'flex', justifyContent: 'space-between' }}>
+                          <h3 style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', borderBottom: '1px solid var(--border-glass)', paddingBottom: '0.25rem', display: 'flex', justifyContent: 'space-between' }}>
                             <span>{deckCardSortBy === 'type' ? t(CARD_GROUP_LABELS[supertype]) : supertype}</span>
                             <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{sum}</span>
-                          </h4>
+                          </h3>
 
-                          {/* 1. COMPACT LIST VIEW */}
-                          {cardDisplayMode === 'list' && (
-                            <div className="deck-card-list" style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', zoom: deckCardScale, '--deck-card-scale': deckCardScale }}>
-                              {list.map(card => (
-                                <div key={card.id} className="deck-card-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0.75rem', background: card.quantity > (card.owned_qty || 0) - (card.locked_qty || 0) ? 'color-mix(in srgb, var(--text-negative) 12%, var(--surface-1))' : 'var(--surface-1)', borderRadius: 'var(--radius-sm)', border: card.quantity > (card.owned_qty || 0) - (card.locked_qty || 0) ? '1px solid var(--accent-red)' : '1px solid var(--border-glass)', gap: '0.6rem' }}>
-                                  <button type="button" aria-label={`${t('deck.previewArt')}: ${displayName(card)}`} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', minWidth: 0, flex: '1 1 14rem', padding: 0, border: 0, background: 'transparent', textAlign: 'left' }} onClick={() => setPreviewCard(card)}>
-                                    <CardImage card={card} src={card.image_url?.replace(/^(https:\/\/cards\.scryfall\.io)\/normal\//, '$1/small/')} loading="lazy" style={{ width: 56 * deckListImageScale, height: 78 * deckListImageScale, objectFit: 'cover', borderRadius: '2px', flexShrink: 0 }} />
-                                    <div style={{ minWidth: 0, flex: 1, overflow: 'hidden' }}>
-                                      {activeDeck.commander_card_id === card.id && <div className="deck-commander-tag" style={{ backgroundColor: 'var(--accent-yellow)', color: 'var(--bg-primary)', padding: '2px 6px', fontSize: 'var(--text-sm)', fontWeight: 700 }}>{t('deck.commander')}</div>}
-                                      <div style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--text-strong)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName(card)}</div>
-                                      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{card.set_name} • #{card.number}</div>
-                                      {deckCardLocations[card.id]?.length > 0 && (
-                                        <div title={formatCardLocations(deckCardLocations[card.id], t)} style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                          <MapPin size={11} /> {formatCardLocations(deckCardLocations[card.id], t)}
-                                        </div>
-                                      )}
-                                    </div>
+                          <div className={cardDisplayMode === 'list' ? 'deck-card-list' : 'deck-card-grid'} style={{ '--deck-card-scale': deckCardScale }}>
+                            {list.map(card => {
+                              const isList = cardDisplayMode === 'list';
+                              const printing = printingLabel(card);
+                              const location = deckCardLocations[card.id]?.length ? formatCardLocations(deckCardLocations[card.id], t) : '';
+                              const unavailable = card.quantity - ((card.owned_qty || 0) - (card.locked_qty || 0));
+                              const decrease = t(card.quantity === 1 ? 'deck.removeFromDeck' : 'deck.decreaseQty');
+                              return (
+                                <div key={card.id} className={`deck-card-row${unavailable > 0 ? ' deck-card-unavailable' : ''}`}>
+                                  <button type="button" className="deck-card-preview" onClick={() => setPreviewCard(card)}
+                                    aria-label={`${t('deck.previewArt')}: ${printing}`} aria-describedby={location ? `deck-location-${card.id}` : undefined}>
+                                    <CardImage card={card} thumbnail={isList} loading="lazy" />
+                                    {activeDeck.commander_card_id === card.id && <span className="deck-commander-tag">{t('deck.commander')}</span>}
+                                    {isList ? (
+                                      <span className="deck-card-printing">
+                                        <strong>{displayName(card)}</strong>
+                                        <span>{card.set_name} • #{card.number}</span>
+                                      </span>
+                                    ) : <span className="deck-grid-quantity">×{card.quantity}</span>}
                                   </button>
-
-                                  <div className="deck-card-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexShrink: 0 }}>
-                                    {card.quantity > (card.owned_qty || 0) - (card.locked_qty || 0) && (
-                                      <span style={{ color: 'var(--accent-red)', fontSize: 'var(--text-sm)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px', whiteSpace: 'nowrap' }} title={card.locked_decks || t('deck.unavailableCopies', { count: card.quantity - ((card.owned_qty || 0) - (card.locked_qty || 0)) })}>
-                                        <AlertTriangle size={13} /> {card.locked_decks ? t('deck.unavailableCopiesInDecks', { count: card.quantity - ((card.owned_qty || 0) - (card.locked_qty || 0)), decks: card.locked_decks }) : t('deck.unavailableCopies', { count: card.quantity - ((card.owned_qty || 0) - (card.locked_qty || 0)) })}
+                                  {location && <span className="deck-card-location" id={`deck-location-${card.id}`} title={location}>
+                                    <MapPin size={14} aria-hidden="true" />{location}
+                                  </span>}
+                                  <div className="deck-card-actions">
+                                    {unavailable > 0 && (
+                                      <span className="deck-card-warning">
+                                        <AlertTriangle size={14} aria-hidden="true" />
+                                        {card.locked_decks ? t('deck.unavailableCopiesInDecks', { count: unavailable, decks: card.locked_decks }) : t('deck.unavailableCopies', { count: unavailable })}
                                       </span>
                                     )}
                                     {activeDeck.inventory_type === 'collection' && (
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer', color: card.checked_out ? 'var(--accent-green)' : 'var(--text-secondary)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
-                                      <input type="checkbox" role="switch" className="deck-card-toggle" checked={!!card.checked_out} disabled={editorBusy} onChange={(e) => handlePulledChange(card.id, e.target.checked)} />
-                                      {t('deck.pulled')}
-                                    </label>
+                                      <label>
+                                        <input type="checkbox" role="switch" className="deck-card-toggle" aria-label={`${t('deck.pulled')}: ${printing}`} checked={!!card.checked_out} disabled={editorBusy} onChange={(e) => handlePulledChange(card.id, e.target.checked)} />
+                                        {t('deck.pulled')}
+                                      </label>
                                     )}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'var(--surface-1)', padding: '2px', borderRadius: '4px', border: '1px solid var(--border-glass)' }}>
+                                    <div className="deck-card-quantity">
                                       <button
                                         className={`btn ${card.quantity === 1 ? 'btn-danger' : 'btn-secondary'} btn-icon-only`}
-                                        style={{ width: '22px', height: '22px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                                         disabled={editorBusy}
                                         onClick={() => handleUpdateCardQty(card.id, card.quantity - 1)}
-                                        aria-label={t(card.quantity === 1 ? 'deck.removeFromDeck' : 'deck.decreaseQty')}
-                                        title={t(card.quantity === 1 ? 'deck.removeFromDeck' : 'deck.decreaseQty')}
+                                        aria-label={`${decrease}: ${printing}`}
+                                        title={decrease}
                                       >
-                                        {card.quantity === 1 ? <Trash2 size={11} /> : '-'}
+                                        {card.quantity === 1 ? <Trash2 size={14} /> : <Minus size={14} />}
                                       </button>
-                                      <span style={{ padding: '0 0.4rem', fontSize: 'var(--text-md)', fontWeight: 700, minWidth: '18px', textAlign: 'center', color: 'var(--text-strong)' }}>{card.quantity}</span>
+                                      {isList && <strong>{card.quantity}</strong>}
                                       <button
                                         className="btn btn-secondary btn-icon-only"
-                                        style={{ width: '22px', height: '22px', padding: 0 }}
                                         disabled={editorBusy || card.quantity >= (card.owned_qty || 0) || (!isBasicLand(card, deckGame) && deckCountByName(activeDeck.cards, card.name) >= 4)}
                                         onClick={() => handleUpdateCardQty(card.id, card.quantity + 1)}
-                                        aria-label={t('deck.increaseQty')}
+                                        aria-label={`${t('deck.increaseQty')}: ${printing}`}
                                       >
-                                        +
+                                        <Plus size={14} />
                                       </button>
                                     </div>
                                   </div>
                                 </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* 2. VISUAL CARD GRID VIEW */}
-                          {cardDisplayMode === 'grid' && (
-                            <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${110 * deckCardScale}px), 1fr))`, gap: '0.75rem' }}>
-                              {list.map(card => (
-                                <div key={card.id} style={{ position: 'relative', borderRadius: '6px', overflow: 'hidden', border: card.quantity > (card.owned_qty || 0) - (card.locked_qty || 0) ? '2px solid var(--accent-red)' : '1px solid var(--border-glass)', background: card.quantity > (card.owned_qty || 0) - (card.locked_qty || 0) ? 'color-mix(in srgb, var(--text-negative) 12%, var(--surface-1))' : 'var(--surface-1)', display: 'flex', flexDirection: 'column', transition: 'transform 0.15s' }}>
-                                  <button type="button" aria-label={`${t('deck.previewArt')}: ${displayName(card)}`} style={{ position: 'relative', width: '100%', aspectRatio: 0.718, cursor: 'pointer', padding: 0, border: 0, background: 'transparent' }} onClick={() => setPreviewCard(card)}>
-                                    <CardImage card={card} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                    {activeDeck.commander_card_id === card.id && <div className="deck-commander-tag" style={{ position: 'absolute', bottom: 0, left: 0, right: 0, textAlign: 'center', backgroundColor: 'var(--accent-yellow)', color: 'var(--bg-primary)', padding: '4px', fontSize: 'var(--text-sm)', fontWeight: 700 }}>{t('deck.commander')}</div>}
-                                    <span style={{ position: 'absolute', top: '4px', right: '4px', background: 'var(--bg-secondary)', color: 'var(--accent-yellow)', fontSize: 'var(--text-sm)', fontWeight: 700, padding: '1px 6px', borderRadius: '10px', border: '1px solid var(--accent-yellow)' }}>
-                                      x{card.quantity}
-                                    </span>
-                                    {card.quantity > (card.owned_qty || 0) - (card.locked_qty || 0) && (
-                                      <span style={{ position: 'absolute', top: '4px', left: '4px', background: 'var(--media-background)', color: 'var(--text-strong)', fontSize: 'var(--text-sm)', fontWeight: 700, padding: '2px 5px', borderRadius: '4px', display: 'inline-flex', alignItems: 'center', gap: '2px' }} title={card.locked_decks || t('deck.unavailableCopies', { count: card.quantity - ((card.owned_qty || 0) - (card.locked_qty || 0)) })}>
-                                        <AlertTriangle size={10} /> {card.quantity - ((card.owned_qty || 0) - (card.locked_qty || 0))}
-                                      </span>
-                                    )}
-                                  </button>
-                                  {deckCardLocations[card.id]?.length > 0 && (
-                                    <div title={formatCardLocations(deckCardLocations[card.id], t)} style={{ display: 'flex', alignItems: 'center', gap: '3px', padding: '4px 5px 0', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                                      <MapPin size={10} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{formatCardLocations(deckCardLocations[card.id], t)}</span>
-                                    </div>
-                                  )}
-                                  <div style={{ padding: '4px', display: 'flex', flexWrap: 'wrap', gap: '0.35rem', justifyContent: 'center', background: 'var(--bg-secondary)' }}>
-                                    {activeDeck.inventory_type === 'collection' && (
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', cursor: 'pointer', color: card.checked_out ? 'var(--accent-green)' : 'var(--text-secondary)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
-                                      <input type="checkbox" role="switch" className="deck-card-toggle" checked={!!card.checked_out} disabled={editorBusy} onChange={(e) => handlePulledChange(card.id, e.target.checked)} />
-                                      {t('deck.pulled')}
-                                    </label>
-                                    )}
-                                    <div style={{ display: 'flex', gap: '2px' }}>
-                                      <button aria-label={t(card.quantity === 1 ? 'deck.removeFromDeck' : 'deck.decreaseQty')} className={`btn ${card.quantity === 1 ? 'btn-danger' : 'btn-secondary'} btn-icon-only`} style={{ width: '20px', height: '20px', fontSize: 'var(--text-sm)', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }} disabled={editorBusy} onClick={() => handleUpdateCardQty(card.id, card.quantity - 1)} title={t(card.quantity === 1 ? 'deck.removeFromDeck' : 'deck.decreaseQty')}>
-                                        {card.quantity === 1 ? <Trash2 size={10} /> : '-'}
-                                      </button>
-                                      <button aria-label={t('deck.increaseQty')} className="btn btn-secondary btn-icon-only" style={{ width: '20px', height: '20px', fontSize: 'var(--text-sm)', padding: 0 }} disabled={editorBusy || card.quantity >= (card.owned_qty || 0) || (!isBasicLand(card, deckGame) && deckCountByName(activeDeck.cards, card.name) >= 4)} onClick={() => handleUpdateCardQty(card.id, card.quantity + 1)}>+</button>
-                                    </div>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
+                              );
+                            })}
+                          </div>
                         </div>
                       );
                     })
                   )}
                 </div>
+                <section className="glass-panel deck-secondary-tools" aria-labelledby="deck-tools-title">
+                  <h2 id="deck-tools-title" ref={toolsHeading} tabIndex={-1}>{t('deck.tools')}</h2>
+                  {['collection', 'graveyard'].includes(activeDeck.inventory_type) && (
+                    <div>
+                      <button className="btn btn-secondary"
+                        disabled={editorBusy || savingRecord || searching || hasUnsavedChanges || !!deckDraft || !activeDeck.cards.length}
+                        aria-describedby={hasUnsavedChanges ? 'deck-container-save-first' : undefined}
+                        onClick={() => setShowDeckContainerModal(true)}>
+                        <FolderPlus size={14} aria-hidden="true" /> {t('deck.createContainer')}
+                      </button>
+                      {hasUnsavedChanges && <p id="deck-container-save-first">{t('deck.saveFirst')}</p>}
+                    </div>
+                  )}
+                  <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={() => setShowHistory(true)}>{t('history.title')}</button>
+                  <button className="btn btn-secondary" onClick={startSimulator}><Play size={14} /> {t('deck.drawSimulator')}</button>
+                  <button className="btn btn-secondary" disabled={editorBusy || searching} onClick={() => setDeckDraft({
+                    name: activeDeck.name,
+                    description: activeDeck.description || '',
+                    format: activeDeck.format || DEFAULT_FORMAT,
+                    category: activeDeck.category || 'Competitive',
+                    accent_color: activeDeck.accent_color || '#eab308',
+                    target_size: targetDeckCardsCount,
+                    inventory_type: activeDeck.inventory_type || 'collection'
+                  })}>
+                    <SlidersHorizontal size={14} /> {t('deck.editProperties')}
+                  </button>
+                  <button className="btn btn-secondary" onClick={() => { setExportCopyStatus(''); setShowExportModal(true); }} title={t('deck.exportHint')}>
+                    <Upload size={14} /> {t('sharedDeck.exportTxt')}
+                  </button>
+                  <button className="btn btn-secondary" disabled={editorBusy} onClick={() => setShowImportModal(true)} title={t('deck.importHint')}>
+                    <Download size={14} /> {t('search.importTitle')}
+                  </button>
+                  {activeDeck.game === 'mtg' && activeDeck.inventory_type !== 'graveyard' && (
+                    <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={() => {
+                      if (hasUnsavedChanges) return showToast(t('deck.saveFirst'), 'error');
+                      setAiSourceDeck(activeDeck);
+                      setShowAiBuilder(true);
+                    }}>
+                      <Zap size={14} /> {t('aiDeck.improve')}
+                    </button>
+                  )}
+                  {activeDeck.game === 'mtg' && (
+                    <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={event => {
+                      shareTriggerRef.current = event.currentTarget;
+                      setShowShareModal(true);
+                    }}>
+                      <Share2 size={14} aria-hidden="true" /> {t('deck.share')}
+                    </button>
+                  )}
+                </section>
+                {deckSummary}
                 <RelatedTokens cardIds={activeDeck.cards.map(card => card.id)} title={t('tokens.title')} inventoryType={activeDeck.inventory_type} commanderCardId={activeDeck.commander_card_id} disabled={hasUnsavedChanges || editorBusy || !!deckDraft} onChanged={deckId => { if (deckId === activeDeck.id) loadDeckDetails(deckId); fetchDecks(); }} />
               </div>
 
@@ -2616,15 +2591,15 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                 {manaCurveData.some(d => d.count > 0) && (
                   <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                     <h3 style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <BarChart2 size={14} style={{ color: 'var(--accent-blue)' }} /> Mana Cost Curve
+                      <BarChart2 size={14} style={{ color: 'var(--accent-blue)' }} /> {t('deck.manaCurve')}
                     </h3>
                     <div style={{ width: '100%', height: '180px' }}>
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={manaCurveData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }}>
                           <XAxis dataKey="cost" stroke="var(--text-muted)" fontSize={10} tickLine={false} />
                           <YAxis stroke="var(--text-muted)" fontSize={10} tickLine={false} />
-                          <Tooltip contentStyle={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-glass)', borderRadius: '4px', fontSize: 'var(--text-md)', color: 'var(--text-strong)' }} />
-                          <Bar dataKey="count" fill="var(--accent-blue)" radius={[4, 4, 0, 0]} />
+                          <Tooltip isAnimationActive={false} contentStyle={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-glass)', borderRadius: '4px', fontSize: 'var(--text-md)', color: 'var(--text-strong)' }} />
+                          <Bar isAnimationActive={false} dataKey="count" name={t('sharedDeck.cards')} fill="var(--accent-blue)" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
@@ -2679,15 +2654,8 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
               <fieldset disabled={creatingDeck} style={{ display: 'contents' }}>
               <div className="deck-create-body">
               
-              <div className="form-group">
-                <label style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--text-strong)', marginBottom: '0.4rem', display: 'block' }}>{t('deck.inventoryType')}</label>
-                <div className="sub-nav-tabs" style={{ margin: 0 }}>
-                  <button type="button" className={`sub-nav-tab ${newDeckInventoryType === 'collection' ? 'active' : ''}`} onClick={() => setNewDeckInventoryType('collection')}>{t('deck.physical')}</button>
-                  <button type="button" className={`sub-nav-tab ${newDeckInventoryType === 'arena' ? 'active' : ''}`} onClick={() => setNewDeckInventoryType('arena')}>{t('deck.arena')}</button>
-                  <button type="button" className={`sub-nav-tab ${newDeckInventoryType === 'graveyard' ? 'active' : ''}`} onClick={() => setNewDeckInventoryType('graveyard')}>{t('collection.graveyard')}</button>
-                </div>
-                {newDeckInventoryType === 'graveyard' && <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-md)', marginTop: '0.5rem' }}>{t('deck.graveyardCreateHint')}</p>}
-              </div>
+              <DeckInventory value={newDeckInventoryType} onChange={setNewDeckInventoryType} />
+              {newDeckInventoryType === 'graveyard' && <p>{t('deck.graveyardCreateHint')}</p>}
               {/* Format & Target Size Row */}
               <div className="deck-format-fields">
                 <div className="form-group">
@@ -2699,8 +2667,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     onChange={(e) => {
                       const selectedFmt = e.target.value;
                       setNewDeckFormat(selectedFmt);
-                      if (selectedFmt.includes('Commander')) setNewDeckTargetSize('100');
-                      else if (selectedFmt.includes('Standard') || selectedFmt.includes('Modern') || selectedFmt.includes('Pioneer')) setNewDeckTargetSize('60');
+                      if (!sizeEdited.current) setNewDeckTargetSize(defaultDeckSize(selectedFmt));
                     }}
                     style={{ fontSize: 'var(--text-md)' }}
                   >
@@ -2721,7 +2688,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     step="1"
                     className="input-control"
                     value={newDeckTargetSize}
-                    onChange={(e) => setNewDeckTargetSize(e.target.value)}
+                    onChange={(e) => { sizeEdited.current = true; setNewDeckTargetSize(e.target.value); }}
                     style={{ fontSize: 'var(--text-md)' }}
                   />
                 </div>
@@ -2806,8 +2773,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                         setNewDeckArchidekt(null);
                         setNewDeckName(deck.name);
                         const preset = preconFormat(deck.type);
-                        setNewDeckFormat(preset.format);
-                        setNewDeckTargetSize(String(preset.targetSize));
+                        applyDeckPreset(preset.format, preset.targetSize);
                         setNewDeckImportText('');
                         setShowImportDecklistArea(false);
                         setShowPreconPicker(false);
@@ -2843,10 +2809,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                           setNewDeckImportFormat(format);
                           setNewDeckPreconFile('');
                           setNewDeckArchidekt(null);
-                          if (format === 'manabox') {
-                            setNewDeckFormat('Commander / EDH');
-                            setNewDeckTargetSize('100');
-                          }
+                          if (format === 'manabox') applyDeckPreset(DEFAULT_FORMAT);
                         }}
                         style={{ flex: '1 1 220px', minWidth: 0, minHeight: '48px', fontSize: 'var(--text-md)', padding: '0.75rem' }}
                       >
@@ -3140,10 +3103,10 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                           fontWeight: 700,
                           fontSize: 'var(--text-sm)',
                           background: 'var(--surface-2)',
-                          color: item.status === 'full' ? 'var(--accent-green)' : item.status === 'partial' ? 'var(--accent-yellow)' : 'var(--accent-red)',
+                          color: item.status === 'full' ? 'var(--accent-green)' : item.status === 'partial' ? 'var(--accent-yellow)' : 'var(--text-negative)',
                           border: '1px solid var(--border-glass)'
                         }}>
-                          {item.status === 'full' ? `Owned (${item.ownedQty})` : item.status === 'partial' ? `Partial (${item.ownedQty}/${item.requestedQty})` : `Missing (0)`}
+                          {item.status === 'full' ? `${t('completion.owned')} (${item.ownedQty})` : item.status === 'partial' ? t('deck.partial', { owned: item.ownedQty, required: item.requestedQty }) : `${t('completion.missing')} (0)`}
                         </span>
                       </div>
                     </div>
@@ -3201,7 +3164,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
             />
             <h4 id="deck-preview-title" style={{ color: 'var(--text-strong)', margin: '0.75rem 0 0.25rem 0', fontSize: 'var(--text-md)' }}>{displayName(previewCard)}</h4>
             <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: 'var(--text-sm)' }}>
-              {previewCard.set_name} • #{previewCard.number} ({previewCard.rarity || 'Common'})
+              {previewCard.set_name} • #{previewCard.number} ({previewCard.rarity || t('shared.rarityCommon')})
             </p>
             {deckCardLocations[previewCard.id]?.length > 0 && (
               <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)', overflowWrap: 'anywhere' }}>

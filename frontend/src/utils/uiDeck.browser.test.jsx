@@ -40,7 +40,8 @@ export async function runUiDeckRegressions() {
   let createFails = true;
   const searches = [];
   const response = (body, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body });
-  const card = { id: 'fixture', name: 'Fixture card', game: 'mtg', quantity: 2, owned_qty: 0, types: [], subtypes: [], number: '1' };
+  const card = { id: 'fixture', name: 'Fixture card', game: 'mtg', quantity: 2, owned_qty: 0, types: [], subtypes: [], set_name: 'Sample collector edition with an exceptionally long printing name', number: '01a' };
+  const printing = `${card.name} · ${card.set_name} #${card.number}`;
   const deck = { id: 7, name: 'Fixture deck', game: 'mtg', inventory_type: 'arena', format: 'Casual', target_size: 60, cards: [card], total_cards: 2 };
   const aiCard = { ...card, id: 'mtg-fixture', game: 'mtg', owned_qty: 1, available_qty: 1, locked_qty: 0, color_identity: [], color_identity_known: true };
   const aiInventory = [
@@ -123,9 +124,18 @@ export async function runUiDeckRegressions() {
       const name = [...host.querySelectorAll('button')].find(element => element.textContent.trim() === deck.name);
       assert(name?.tabIndex === 0, 'deck names remain reachable without a separate Open action');
       const before = detailRequests;
-      await click(name);
+      host.style.minHeight = '200vh';
+      await act(async () => {
+        name.focus();
+        window.scrollTo({ top: innerHeight, behavior: 'instant' });
+        name.click();
+      });
       assert(button('deck.backToDecks') && detailRequests === before + 1, 'activating a deck name opens it once without bubbling into another load');
+      assert(document.activeElement === host.querySelector('h1') && document.activeElement.textContent.includes(deck.name)
+        && button('deck.backToDecks').getBoundingClientRect().top >= 0, 'opening a deck from a scrolled list brings its heading and Back into view');
+      host.style.minHeight = '';
       await click(button('deck.backToDecks'));
+      assert(document.activeElement.matches('.deck-name-button') && document.activeElement.textContent === deck.name, 'Back restores focus to the originating deck');
     }
     deck.inventory_type = 'collection';
     const unassigned = locations[0].locations[0];
@@ -140,20 +150,32 @@ export async function runUiDeckRegressions() {
     deck.cards = [card, ...sortCards];
     await click([...host.querySelectorAll('button')].find(element => element.textContent.trim() === deck.name));
     const storedLabel = `Sample binder · Page 2 · ${en['loc.slotNumber'].replace('{n}', 7)}`;
-    for (const mode of ['List', 'Grid']) {
+    for (const mode of [en['deck.listView'], en['deck.gridView']]) {
       await click([...host.querySelectorAll('.deck-display-controls button')].find(element => element.textContent.trim() === mode));
       assert([...host.querySelectorAll('[title]')].some(element => element.title.includes(storedLabel)), 'both deck card views show the stored slot, not collector number');
+      const preview = host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${printing}"]`);
+      const location = document.getElementById(preview.getAttribute('aria-describedby'));
+      assert(location.textContent.includes(storedLabel) && location.scrollWidth <= location.clientWidth + 1, 'the complete slot is visible and describes the printing');
+      const row = preview.closest('.deck-card-row');
+      for (const key of ['deck.decreaseQty', 'deck.increaseQty', 'deck.pulled']) {
+        assert(row.querySelector(`[aria-label="${en[key]}: ${printing}"]`), `${key} identifies the exact printing`);
+      }
+      if (mode === en['deck.listView']) {
+        const details = row.querySelector('.deck-card-printing');
+        assert(details.textContent.includes(card.set_name) && details.textContent.includes(`#${card.number}`)
+          && details.scrollWidth <= details.clientWidth + 1, 'long set names and collector numbers fit without horizontal clipping');
+      }
     }
-    await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${card.name}"]`));
+    await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${printing}"]`));
     assert(host.querySelector('dialog').textContent.includes(storedLabel), 'card preview includes its physical slot');
     const sourceOptions = [...host.querySelectorAll('#deck-card-source option')];
     assert(sourceOptions.some(option => option.textContent.includes(storedLabel)), 'specific source choices include their stored slot');
     assert(sourceOptions.some(option => option.textContent.includes('Unassigned Pile') && !option.textContent.includes('Slot')), 'unassigned copies do not invent a physical slot');
     await cancelDialog();
     await change(host.querySelector('.deck-display-controls select'), 'location');
-    for (const mode of ['List', 'Grid']) {
+    for (const mode of [en['deck.listView'], en['deck.gridView']]) {
       await click([...host.querySelectorAll('.deck-display-controls button')].find(element => element.textContent.trim() === mode));
-      const ordered = [...host.querySelectorAll(`button[aria-label^="${en['deck.previewArt']}:"]`)].map(element => element.getAttribute('aria-label').split(': ')[1]);
+      const ordered = [...host.querySelectorAll(`button[aria-label^="${en['deck.previewArt']}:"]`)].map(element => element.getAttribute('aria-label').split(': ')[1].split(' · ')[0]);
       assert(ordered.join(',') === ['earlier-page', 'slot-low', card.name, 'slot-high', 'slot-unknown'].join(','),
         'location sort preserves page grouping and sorts numeric slots ascending, with unknown slots last');
     }
@@ -166,12 +188,12 @@ export async function runUiDeckRegressions() {
       locations[0].locations = [...positions.map(position => ({ ...stored, position })), unassigned];
       await click([...host.querySelectorAll('button')].find(element => element.textContent.trim() === deck.name));
       const label = `×${positions.length} Sample binder · Page 2 · ${en['loc.slotRanges'].replace('{slots}', summary)}, Unassigned Pile`;
-      for (const mode of ['List', 'Grid']) {
+      for (const mode of [en['deck.listView'], en['deck.gridView']]) {
         await click([...host.querySelectorAll('.deck-display-controls button')].find(element => element.textContent.trim() === mode));
         assert([...host.querySelectorAll('[title]')].some(element => element.title === label),
           'stacked locations deduplicate slots and use a range only without gaps, retaining unassigned copies');
       }
-      await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${card.name}"]`));
+      await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${printing}"]`));
       assert(host.querySelector('dialog').textContent.includes(label), 'preview uses the same compact slot summary');
       await cancelDialog();
     }
@@ -201,7 +223,7 @@ export async function runUiDeckRegressions() {
     await click(button('deck.editProperties'));
     // Dispatch directly while properties are open to exercise the inventory boundary.
     await search('before-inventory-switch');
-    await click([...host.querySelectorAll('dialog button')].find(element => element.textContent.trim() === en['deck.arena']));
+    await click(host.querySelector('dialog input[type="radio"][value="arena"]'));
     await click(button('deck.applyProperties'));
     await act(async () => searches[4].resolve([oldCard]));
     assert(!host.textContent.includes(oldCard.name) && !host.querySelector('.deck-editing-workspace .spinner'), 'inventory switch invalidates pending search and resets loading');
@@ -243,8 +265,15 @@ export async function runUiDeckRegressions() {
     await change(host.querySelector('#ai-inventory'), 'collection');
     await click(button('aiDeck.colorTheme'));
     await click(host.querySelector('[role="group"][aria-label="Color theme"] input[type="radio"]'));
+    const aiSize = host.querySelector('#ai-target');
+    await change(host.querySelector('#ai-format'), 'Legacy');
+    assert(aiSize.value === '60', 'AI Legacy uses the constructed deck default');
+    await change(aiSize, '75');
+    await change(host.querySelector('#ai-format'), 'Commander / EDH');
+    assert(aiSize.value === '100' && aiSize.readOnly, 'AI Commander requires 100 cards');
     await change(host.querySelector('#ai-format'), 'Casual');
-    await change(host.querySelector('#ai-target'), '1');
+    assert(aiSize.value === '75' && !aiSize.readOnly, 'switching back restores the custom AI target');
+    await change(aiSize, '1');
     await change(host.querySelector('#ai-prompt'), 'Keep this prompt');
     assert(guard.current() === false, 'parent navigation must protect AI input');
     await click(button('aiDeck.openSettings'));
@@ -284,8 +313,14 @@ export async function runUiDeckRegressions() {
     const cards = host.querySelector('.deck-cards-heading');
     const overview = host.querySelector('.deck-summary-layout');
     assert(cards && overview, `saved deck must load card editing and overview; notices: ${JSON.stringify(toasts)}`);
-    assert(host.querySelector('.deck-editor-header').compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING, 'deck overview must follow the name and actions');
-    assert(overview.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING, 'deck overview must precede card editing on every screen');
+    const searchForm = host.querySelector('.deck-search-form');
+    const tools = host.querySelector('#deck-tools-title');
+    assert(host.querySelector('.deck-editor-header').compareDocumentPosition(searchForm) & Node.DOCUMENT_POSITION_FOLLOWING
+      && searchForm.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING
+      && cards.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING
+      && tools.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING, 'card search and editing come before secondary tools and the overview');
+    await click(button('deck.tools'));
+    assert(document.activeElement === tools && button('deck.drawSimulator').checkVisibility(), 'the header shortcut jumps to the accessible tools section');
     assert(button('deck.share').checkVisibility()
       && host.querySelector('[title="' + en['deck.exportHint'] + '"]').checkVisibility(),
     'mobile deck actions must be visible without expanding a menu');
@@ -389,12 +424,12 @@ export async function runUiDeckRegressions() {
     deck.cards = deck.cards.map(card => ({ ...card, source_entry_id: 21 }));
     deck.notes = 'Saved notes stay intact';
     await click(action(deck.name));
-    await click(action('Check Out for Play'));
+    await click(button('deck.checkOutForPlay'));
     assert(host.querySelector('#deck-container-title') && host.querySelector('#deck-container-name').value === deck.name, 'detail checkout prompts with the deck name');
     await click(button('common.cancel'));
     const beforeCreate = mutations.checkout;
     const beforeCreateSuccesses = toasts.filter(([, type]) => type === 'success').length;
-    await click(action('Check Out for Play'));
+    await click(button('deck.checkOutForPlay'));
     await change(host.querySelector('#deck-container-name'), '  Travel box  ');
     holdMutation = true;
     await click(button('deck.checkoutContainerSubmit'));
@@ -418,11 +453,11 @@ export async function runUiDeckRegressions() {
     holdMutation = false;
     await cancelDialog();
     assert(!host.querySelector('dialog') && deck.checked_out === 0 && deck.container_id === 45 && deck.cards[0].source_entry_id === 121, 'guide cancel returns checkout only, keeping the box and moved source anchor');
-    await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${card.name}"]`));
+    await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${printing}"]`));
     assert(host.querySelector('#deck-card-source').value === '121', 'editor source choice follows the moved row rather than the leftover stack');
     await cancelDialog();
     const beforeLinked = mutations.checkout;
-    await click(action('Check Out for Play'));
+    await click(button('deck.checkOutForPlay'));
     assert(mutations.checkout === beforeLinked + 1 && !host.querySelector('#deck-container-name') && checkoutRequests.at(-1).body === undefined, 'linked detail checkout bypasses creation and sends no body');
     await click(button('wizard.selectAll'));
     await click(button('bulk.done'));
@@ -437,6 +472,22 @@ export async function runUiDeckRegressions() {
     await click(button('bulk.done'));
 
     await click(button('deck.createDeck'));
+    const inventory = host.querySelector('dialog input[type="radio"][value="collection"]').closest('fieldset');
+    assert(inventory.querySelector('legend').textContent === en['deck.inventoryType']
+      && inventory.querySelector(':checked').value === 'collection', 'creation identifies the physical inventory default in a named group');
+    for (const value of ['arena', 'graveyard', 'collection']) {
+      await click(inventory.querySelector(`input[value="${value}"]`));
+      assert(inventory.querySelectorAll(':checked').length === 1 && inventory.querySelector(':checked').value === value, 'only the selected inventory stays checked');
+    }
+    const format = host.querySelector('#new-deck-format');
+    const size = host.querySelector('#new-deck-size');
+    for (const [name, target] of [['Legacy', 60], ['Commander / EDH', 100], ['Pauper', 60], ['Brawl', 100], ['Modern', 60]]) {
+      await change(format, name);
+      assert(size.value === String(target), `${name} has a consistent target regardless of the previous format`);
+    }
+    await change(size, '75');
+    await change(format, 'Commander / EDH');
+    assert(size.value === '75', 'a manual target survives a format change without imposing AI legality rules');
     const archidektUrl = 'https://archidekt.com/decks/24321624/spellslinger';
     const archidektDeck = { name: 'Archidekt fixture', description: 'Imported description', card_count: 100, commander: true };
     const loadArchidekt = async () => {

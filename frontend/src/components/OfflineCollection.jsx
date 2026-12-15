@@ -4,7 +4,7 @@ import { filterOfflineCards } from '../utils/offlineFilter';
 import { useOfflineSnapshot } from './OfflineSettings';
 import './OfflineCollection.css';
 import { pairedCardName } from '../utils/tokenFaces';
-import { getPrintingBadgeLabel } from '../utils/cardPrinting';
+import { finishLabel } from '../utils/cardPrinting';
 
 const PAGE_SIZE = 40;
 const EMPTY_CARDS = [];
@@ -27,7 +27,6 @@ export default function OfflineCollection() {
     setFilters(previous => ({ ...previous, [field]: value, ...(field === 'inventory' ? { location: '' } : {}) }));
     setPage(1);
   };
-  const finishLabel = finish => ({ Normal: t('offline.finish.normal'), Holofoil: t('offline.finish.foil'), Etched: t('offline.finish.etched') }[finish] || finish);
   const storageLabel = card => {
     if (card.list_type !== 'collection') return t('offline.notPhysical');
     if (card.location_id == null) return t('offline.unassigned');
@@ -79,7 +78,7 @@ export default function OfflineCollection() {
           <label>{t('offline.finish')}
             <select className="input-control" value={filters.finish} onChange={event => update('finish', event.target.value)}>
               <option value="">{t('offline.allFinishes')}</option>
-              {finishes.map(value => <option key={value} value={value}>{finishLabel(value)}</option>)}
+              {finishes.map(value => <option key={value} value={value}>{value === 'Holofoil' ? t('offline.finish.foil') : finishLabel(value, null, t)}</option>)}
             </select>
           </label>
           <label>{t('offline.location')}
@@ -103,7 +102,7 @@ export default function OfflineCollection() {
               <div><dt>{t('offline.quantity')}</dt><dd>{card.quantity}</dd></div>
               <div><dt>{t('offline.missing')}</dt><dd>{card.missing ? card.quantity : 0}</dd></div>
               <div><dt>{t('offline.reserved')}</dt><dd>{card.reserved_quantity}</dd></div>
-              <div><dt>{t('offline.finish')}</dt><dd>{card.foil_treatment ? getPrintingBadgeLabel(card.printing, card.foil_treatment) : finishLabel(card.printing) || t('offline.unknown')}</dd></div>
+              <div><dt>{t('offline.finish')}</dt><dd>{finishLabel(card.printing, card.foil_treatment, t)}</dd></div>
               <div><dt>{t('offline.language')}</dt><dd>{card.language || t('offline.unknown')}</dd></div>
               <div><dt>{t('offline.condition')}</dt><dd>{card.condition || t('offline.unknown')}</dd></div>
             </dl>

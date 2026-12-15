@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import './CatalogueWorkbench.css';
 import { Award, Search, Plus } from 'lucide-react';
 import CardImage from './CardImage';
 import { useT } from '../utils/i18n';
-import { priceText } from '../utils/formatPrice';
+import { marketPriceText } from '../utils/formatPrice';
 import { displayName } from '../utils/languages';
 
 // Add a graded slab by the cert number printed on its label.
@@ -20,7 +20,10 @@ import { displayName } from '../utils/languages';
 // candidates and the collector picks, which they can do from the slab in their hand.
 export default function SlabLookup({ onAddSuccess, showToast }) {
   const { t } = useT();
+  const certId = useId();
   const [cert, setCert] = useState('');
+  const digits = cert.replace(/\D/g, '');
+  const invalidCert = !!cert.trim() && !digits;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
@@ -29,9 +32,7 @@ export default function SlabLookup({ onAddSuccess, showToast }) {
 
   const lookup = async (e) => {
     e.preventDefault();
-    if (pending.current) return;
-    const digits = cert.replace(/\D/g, '');
-    if (!digits) return;
+    if (pending.current || !digits) return;
     pending.current = true;
     setLoading(true);
     setError(null);
@@ -115,26 +116,38 @@ export default function SlabLookup({ onAddSuccess, showToast }) {
         <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)', lineHeight: 1.5, marginBottom: '1rem' }}>
           {t('slab.blurb')}
         </p>
-        <form onSubmit={lookup} style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <input
-            type="text"
-            inputMode="numeric"
-            className="input-control"
-            value={cert}
-            disabled={loading || adding !== null}
-            onChange={(e) => { if (!pending.current) setCert(e.target.value); }}
-            placeholder={t('slab.certPlaceholder')}
-            style={{ flex: 1, minWidth: '180px' }}
-          />
-          <button type="submit" className="btn btn-primary" disabled={loading || adding !== null || !cert.trim()} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Search size={16} /> {loading ? t('slab.looking') : t('slab.lookUp')}
-          </button>
-        </form>
-        {error && (
-          <div style={{ marginTop: '0.85rem', fontSize: 'var(--text-sm)', color: 'var(--accent-red)', lineHeight: 1.45 }}>
-            {error}
+        <form onSubmit={lookup} className="form-group" style={{ marginBottom: 0 }}>
+          <label htmlFor={certId}>{t('slab.certPlaceholder')}</label>
+          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <input
+              id={certId}
+              type="text"
+              inputMode="numeric"
+              className="input-control"
+              required
+              value={cert}
+              disabled={loading || adding !== null}
+              onChange={(e) => {
+                if (pending.current) return;
+                setCert(e.target.value);
+                setError(null);
+                setResult(null);
+              }}
+              aria-invalid={invalidCert}
+              aria-describedby={invalidCert || error ? `${certId}-error` : undefined}
+              placeholder={t('card.certPlaceholder')}
+              style={{ flex: 1, minWidth: '180px' }}
+            />
+            <button type="submit" className="btn btn-primary" disabled={loading || adding !== null || !digits} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <Search size={16} /> {loading ? t('slab.looking') : t('slab.lookUp')}
+            </button>
           </div>
-        )}
+          {(invalidCert || error) && (
+            <p id={`${certId}-error`} role="alert" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-negative)' }}>
+              {invalidCert ? t('slab.errDigits') : error}
+            </p>
+          )}
+        </form>
       </div>
 
       {c && (
@@ -191,7 +204,9 @@ export default function SlabLookup({ onAddSuccess, showToast }) {
                       so it is shown as context for identifying the printing, not as
                       what the slab is worth. */}
                   <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-                    {t('slab.rawPrice', { price: priceText(card.price_trend, card.price_currency) })}
+                    {card.price_trend > 0
+                      ? t('slab.rawPrice', { price: marketPriceText(card.price_trend, card.price_currency, t) })
+                      : t('priceCheck.unavailable')}
                   </div>
                   <button
                     type="button"

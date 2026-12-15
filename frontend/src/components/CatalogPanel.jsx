@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Database, Play, Square, RefreshCw, Check, AlertTriangle, Cpu, Download, ListFilter, Zap } from 'lucide-react';
 import SetTree from './SetTree';
 import { useT } from '../utils/i18n';
@@ -284,52 +284,68 @@ function BuildPicker({ game, lang, disabled, onBuild, showToast, label }) {
   );
 }
 
-// Other languages — only the ones that exist to download, with the numbers.
-//
-
 export default function CatalogPanel({ showToast }) {
   const { t } = useT();
-  const [catalogs, setCatalogs] = useState([]);
+  const [catalogs, setCatalogs] = useState(null);
   const [progress, setProgress] = useState(null);
   const [last, setLast] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [engine, setEngine] = useState(null);
+  const [engineError, setEngineError] = useState(false);
+  const [loadingEngine, setLoadingEngine] = useState(true);
 
-  const load = async (signal) => {
+  const loadCatalogs = useCallback(async (signal) => {
     try {
       const r = await fetch('/api/admin/catalogs', { signal });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = await r.json();
-      // Engine state is optional; a failed read must not discard running progress.
-      let models;
-      try {
-        const e = await fetch('/api/admin/models', { signal });
-        if (e.ok) models = await e.json();
-      } catch { /* the panel still lists catalogs without it */ }
       if (signal.aborted) return;
-      setCatalogs(j.catalogs || []);
+      setCatalogs(j.catalogs);
       setProgress(j.progress || null);
       setLast(j.last || null);
-      if (models) setEngine(models);
+      setLoadError(null);
     } catch (e) {
-      if (!signal.aborted) showToast?.(t('catalog.errLoadCatalogs', { message: e.message }), 'error');
+      if (!signal.aborted) setLoadError(e.message);
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  };
-
-  // Poll only while something is running.
-  useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (import.meta.env.VITE_DEMO || !loading) return;
+    const controller = new AbortController();
+    loadCatalogs(controller.signal);
+    return () => controller.abort();
+  }, [loading, loadCatalogs]);
+
+  // Engine status is optional. A failed or slow read must not hide a running build.
+  useEffect(() => {
+    if (import.meta.env.VITE_DEMO || !loadingEngine) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const loadEngine = async () => {
+      try {
+        const r = await fetch('/api/admin/models', { signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        if (signal.aborted) return;
+        setEngine(data);
+        setEngineError(false);
+      } catch {
+        if (!signal.aborted) setEngineError(true);
+      } finally {
+        if (!signal.aborted) setLoadingEngine(false);
+      }
+    };
+    loadEngine();
+    return () => controller.abort();
+  }, [loadingEngine]);
 
   // One timer for both jobs. A build and a download are never both running (each
   // refuses while the other holds its slot), so a single poll covers whichever is.
   useEffect(() => {
-    if (!progress && !engine?.progress) return;
+    if (loading || (!progress && !engine?.progress)) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer;
@@ -341,7 +357,10 @@ export default function CatalogPanel({ showToast }) {
           const j = await r.json();
           if (signal.aborted) return;
           // Refresh installed counts before committing the terminal progress.
-          if (!j.progress) await load(signal);
+          if (!j.progress) {
+            await loadCatalogs(signal);
+            if (!signal.aborted) setLoadingEngine(true);
+          }
           if (signal.aborted) return;
           setProgress(j.progress || null);
           setLast(j.last || null);
@@ -351,8 +370,11 @@ export default function CatalogPanel({ showToast }) {
           if (!e.ok) throw new Error(`HTTP ${e.status}`);
           const ej = await e.json();
           if (signal.aborted) return;
-          if (!ej.progress) await load(signal);
-          if (!signal.aborted) setEngine(ej);
+          if (!ej.progress) await loadCatalogs(signal);
+          if (!signal.aborted) {
+            setEngine(ej);
+            setEngineError(false);
+          }
         }
       } catch { /* a dropped poll retries without discarding the last progress */ }
       finally {
@@ -361,8 +383,7 @@ export default function CatalogPanel({ showToast }) {
     };
     timer = setTimeout(poll, POLL_MS);
     return () => { controller.abort(); clearTimeout(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progress, engine?.progress]);
+  }, [loading, progress, engine?.progress, loadCatalogs]);
 
   const download = async (what) => {
     try {
@@ -409,6 +430,23 @@ export default function CatalogPanel({ showToast }) {
   };
 
   const running = progress;
+  const heading = (
+    <h3 style={H3}>
+      <Database size={18} style={{ color: 'var(--accent-red)' }} />
+      {t('catalog.title')}
+    </h3>
+  );
+  if (import.meta.env.VITE_DEMO) return <div>{heading}<p style={HINT}>{t('demo.unavailableTitle')}</p></div>;
+
+  const readError = (message, stale, retry) => (
+    <div className="read-state read-state-error">
+      <p role="alert">{message}{stale && <> {t('common.staleData')}</>}</p>
+      <button type="button" className="btn btn-secondary" onClick={retry}>{t('common.retry')}</button>
+    </div>
+  );
+  const status = loading ? <p role="status" style={HINT}>{t('catalog.loadingCatalogs')}</p>
+    : loadError && readError(t('catalog.errLoadCatalogs', { message: loadError }), catalogs, () => setLoading(true));
+  if (!catalogs) return <div>{heading}{status}</div>;
 
   // English rows only, plus any language that has a catalog of its OWN.
   //
@@ -510,21 +548,19 @@ export default function CatalogPanel({ showToast }) {
     );
   };
 
-  if (loading) return <p style={{ ...HINT, padding: '0.5rem 0' }}>{t('catalog.loadingCatalogs')}</p>;
-
   const phaseLabel = running && (running.phase === 'cache'
     ? t('catalog.downloadingCardLists')
     : running.phase === 'embed' ? t('catalog.buildingImageIndex') : running.phase);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      <h3 style={H3}>
-        <Database size={18} style={{ color: 'var(--accent-red)' }} />
-        {t('catalog.title')}
-      </h3>
+      {heading}
+      {status}
       <p style={HINT}>
         {t('catalog.intro')}
       </p>
+      {loadingEngine ? <p role="status" style={HINT}>{t('common.loading')}</p>
+        : engineError && readError(t('catalog.errLoadEngine'), engine, () => setLoadingEngine(true))}
 
       <EngineCard
         engine={engine}

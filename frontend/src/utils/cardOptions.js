@@ -5,6 +5,7 @@ import foilTreatments from '../../../shared/foilTreatments.json';
 
 export const CONDITIONS = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'];
 export const MTG_FORMATS = ['Commander / EDH', 'Standard', 'Modern', 'Pioneer', 'Legacy', 'Vintage', 'Pauper', 'Alchemy', 'Historic', 'Explorer', 'Timeless', 'Brawl', 'Casual'];
+export const defaultDeckSize = format => /commander|edh|brawl/i.test(format) ? 100 : 60;
 export { getLanguageNamesForGame } from './languages';
 
 export const BASE_PRINTINGS = [{ value: 'Normal', label: 'Nonfoil' }, { value: 'Holofoil', label: 'Foil' }];

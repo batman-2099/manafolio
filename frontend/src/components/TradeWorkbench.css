@@ -1,6 +1,6 @@
 .trade-workbench { min-width: 0; overflow-wrap: anywhere; }
 .trade-heading { padding-bottom: var(--space-4); border-bottom: 1px solid var(--border-glass); }
-.trade-workbench h2, .trade-workbench h3 { margin-bottom: var(--space-3); }
+.trade-workbench :is(h1, h2, h3) { margin-bottom: var(--space-3); }
 .trade-workbench p { margin: var(--space-3) 0; color: var(--text-secondary); }
 .trade-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); margin-block: var(--space-6); }
 .trade-columns section, .trade-fields label { min-width: 0; }

@@ -141,12 +141,13 @@ export default function PriceHistoryChart({
                 tickFormatter={(v) => priceText(v, currency)}
               />
               <Tooltip
+                isAnimationActive={false}
                 contentStyle={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-glass)', borderRadius: 'var(--radius-sm)', fontSize: '0.875rem' }}
                 labelStyle={{ color: 'var(--text-secondary)' }}
                 formatter={(val) => [priceText(val, currency), t('priceHistory.market')]}
                 labelFormatter={(label) => (label ? new Date(label).toLocaleDateString(locale) : '')}
               />
-              <Area type="monotone" dataKey="price" stroke="var(--accent-yellow)" strokeWidth={1.75} fillOpacity={0.08} fill="var(--accent-yellow)" />
+              <Area isAnimationActive={false} type="monotone" dataKey="price" stroke="var(--accent-yellow)" strokeWidth={1.75} fillOpacity={0.08} fill="var(--accent-yellow)" />
             </AreaChart>
           </ResponsiveContainer>
         )}

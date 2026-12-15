@@ -424,6 +424,8 @@ Selecting a treatment fills missing metadata from the local Scryfall catalog fir
 
 **Filters → Stack Duplicates** combines duplicate printings into a display card with a summed quantity. **Split by Condition** and **Split by Holo/Printing** determine whether those differences remain separate in the display.
 
+The result count follows the displayed groups. The copy count adds their quantities, so stacking can change the first number without changing the second. Unpriced copies are counted but do not contribute a market estimate.
+
 This does not move cards into one storage pocket or merge their real-world locations. Opening a stack asks you to choose a stored entry before viewing or editing it. Each choice shows its finish, condition, language, quantity, and location. CSV exports preserve the underlying entry details regardless of display stacking. **Select** mode automatically shows individual entries so actions target real records, not an ambiguous display stack.
 
 **Quantity (High-Low)** sorts by the total shown on each display stack, including when split by condition or finish. Turning stacking off sorts individual entry quantities instead; changing the display never changes owned copies.
@@ -435,7 +437,7 @@ This does not move cards into one storage pocket or merge their real-world locat
 1. Open a card. If it represents a stack, choose the stored entry you mean to change.
 2. Read its printing, language, condition or grade, price information, quantity, and recorded location. The set name and available set symbol appear together beneath the card title. Click the artwork for a larger view.
 3. Choose **Edit Card** to change quantity, copy details, purchase price, grading details, **Value for this copy**, **Storage Container**, or **Notes**.
-4. Choose **Save Changes**. **Cancel** discards every unsaved edit and restores the saved entry. While saving or duplicating, wait for completion before making another change or closing; a failure stays inside the inspector and keeps the draft for correction.
+4. Choose **Save Changes**. **Cancel** discards every unsaved edit and restores the saved entry. Closing the inspector or going back with unsaved changes asks whether to discard them. While saving or duplicating, wait for completion before making another change or closing; a failure stays inside the inspector and keeps the draft for correction.
 5. Recheck the entry and location after a quantity, language, or placement change.
 
 Use **Previous card** and **Next card** beneath the artwork to browse without closing the inspector. Collection follows the current filtered/sorted list across pages; Storage follows its displayed list or compartment order, and Dashboard stays within the list you opened. Navigation stops at each end. Save or cancel edits first; navigation is disabled while editing or a write is pending. Stacked cards still require choosing a stored entry before editing.
@@ -484,8 +486,8 @@ Complete account backups and Manafolio's own JSON/CSV exports preserve explicit 
 
 1. Apply the inventory/search/filters you want.
 2. Choose **Select**, or long-press a card, then select entries. On desktop, Shift-click can select a range.
-3. Read the selected count. **Select all matching cards (…)** includes matching entries across pages, not only the currently visible page.
-4. Open **Actions** beside the selected count and **Clear**, then choose **Mark Trade**, **Untrade**, **Set condition…**, **Set printing…**, an inventory transfer, or **Move to container…** followed by **Apply Move**. Physical and Graveyard storage must stay within the matching inventory. This action area scrolls with the page rather than covering cards beneath the navigation.
+3. Check the selected count. **Select all matching entries (…)** includes matches across pages. Changing filters can hide selected entries without deselecting them. **Review selected** clears filters and shows just the selection. **Clear hidden selections** keeps only matching entries. Applying an action to hidden entries requires confirmation.
+4. Open **Actions**. For **Condition** or **Printing**, choose a value and then **Apply to …** beside that field. For **Move to container…**, choose a destination and **Apply Move**. Physical and Graveyard storage must stay within the matching inventory. **Mark Trade**, **Untrade**, and inventory transfers act on the selection directly.
 5. Choose **Done** to leave selection mode.
 
 For a purchase containing several cards, the price splitter offers **Total paid**, **By value** or **Evenly**, and **Split across …**. Apply it only to the entries belonging to that purchase.
@@ -578,7 +580,7 @@ Choose **Automatic image** to let the gallery use a recent eligible card. If a m
 2. Choose **Create Container**.
 3. In **Type**, choose a suitable layout: **Binder**, **Toploader Binder**, **Box**, **Toploader Box**, **Graded Slab Box**, **Display Shelf / Stand**, **Deck Box**, **Tin / Case**, or **Other**.
 4. In **Layout**, enter a recognizable **Name**, choose **Sleeved** (**None**, **Single**, **Double**, or **Triple**), and enter the actual number of pages/rows and cards per page/row. Read the total-capacity summary.
-5. In **Sort**, add ordering rules if desired. Leave this empty for manual **Custom** order. A rule's **Divider** option shows labeled category breaks. In Detail list view, choose **Storage order** to show the saved divider labels and colors, including multiple divider levels. Other view sorts use their own headings. Dividers do not reorder cards or consume storage slots; tokens remain in their separate section.
+5. In **Sort**, add ordering rules if desired. Leave this empty for manual **Custom** order. A rule's **Divider** option shows labeled category breaks. In **Card gallery**, choose **Storage order** to show the saved divider labels and colors, including multiple divider levels. Other view sorts use their own headings. Dividers do not reorder cards or consume storage slots; tokens remain in their separate section.
 6. In **Moving**, add restrictions only if needed. No rules is a useful starting point for a general-purpose container.
 7. Choose **Create Container**.
 
@@ -795,7 +797,7 @@ In Table view, **Color Identity** shows card-copy counts for white, blue, black,
 
 **Missing cards** appears in red in both Grid and Table view when required copies are unavailable, even if the deck has reached its target size. Physical decks exclude archived copies and other decks' reservations; Arena decks use Arena ownership only; Graveyard decks use archived copies only. A checked-out Physical deck keeps its Return action and reservations, but archived or missing reserved copies still show **Missing cards**. Use the matching status filter to find affected decks; the target-reached filter excludes them.
 
-An open deck keeps **Save** and its play/return action prominent, with the other deck actions always visible beside the deck name. On both desktop and mobile, the deck overview follows the name and action toolbar, before **Add Cards to Deck**, **Deck Cards**, and **Tokens**. Statistics, Description, commander, private Notes, sleeves, card back, and wins/losses remain available without collapsible panels. Some charts appear only when the deck contains relevant cards.
+An open deck keeps **Save** and its play/return action beside the deck name. **Add Cards to Deck**, **Deck Cards**, and **Tokens** come first. Choose **Deck tools** to jump to the remaining actions and overview below the cards. This area includes statistics, description, commander, private notes, sleeves, card back, and wins/losses. Some charts appear only when the deck contains relevant cards.
 
 Below Description, the summary panel groups **Supertype Breakdown**, **Color & Land Distribution**, **Containers needed**, and **Deck Health & Rules**. Labeled, color-coded bars show exact counts relative to the deck's total card count; multicolor cards can contribute to more than one color. The panel stacks on phones. For Physical decks, **Containers needed** lists source containers, Unassigned Pile, and unavailable-copy counts from the saved pull-list plan (reserved locations when checked out). Save draft changes to refresh it; Arena decks have no physical-container list.
 
@@ -805,7 +807,7 @@ Below Description, the summary panel groups **Supertype Breakdown**, **Color & L
 
 1. In **Deck Builder**, select **Create Deck**.
 2. Choose **Deck Type → Physical**, **Arena**, or **Graveyard**.
-3. Select **Format** and check **Target Size**. The target accepts 1–300 cards; selecting a Commander format in this creation form sets 100, while Standard/Modern/Pioneer selections set 60. Always check the value before creating.
+3. Select **Format** and check **Target Size**. The target accepts 1–300 cards. Commander / EDH and Brawl start at 100; other formats start at 60. Changing format keeps a target you entered yourself. Check the size after importing a preset.
    You can clear **Target Size** before typing a replacement; supply a whole number in the supported range before submitting.
 4. Enter **Deck Name**. Optionally select **Deck Category**, **Vault Accent Color**, and enter a description.
 5. Leave the import sections closed for an empty deck, then select **Create Deck**.
@@ -1195,7 +1197,7 @@ Open **Settings** and use its section links to jump to the relevant panel.
 2. Use **Language** to choose the interface language. This changes app text, not the language recorded for a printed card.
 3. Choose **Theme**: **Arcane Blue**, **Jenny**, **Plains**, **Island**, **Swamp**, **Mountain**, **Forest**, or **Wastes**. Theme changes save to your account automatically and apply on other devices when you sign in. Obsolete Light/Magic/LCARS preferences fall back to Arcane Blue.
 4. Set **Currency** to USD, EUR, GBP, CAD, AUD, or JPY. Known provider quote currencies take precedence; this preference is only a fallback for amounts without a recognized currency. **It does not perform exchange-rate conversion.** Collection totals separate currencies; other mixed totals are marked explicitly.
-5. Set **Default Views** for the available screens, including **Deck Builder cards → Table view / Grid view**. Containers default to **Detail list** when no preference is saved.
+5. Set **Default Views** for the available screens, including **Deck Builder cards → Table view / Grid view**. Containers default to **Card gallery** when no preference is saved. Choose **Physical layout** to see binder pages or box rows instead.
 6. Set **Default Card Zoom** from 60% through 250% for card grids. The default is **150%** for containers and deck cards; previously saved zoom preferences remain unchanged.
 
 **Expected result:** language/currency changes apply in the browser; default views and zoom apply when their screens next open. Language, currency, default views, and zoom are browser-local preferences, unlike the account-saved theme and AI preferences. Changing them on one device is not a promise they will follow you to another browser.

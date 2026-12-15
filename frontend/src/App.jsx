@@ -265,8 +265,8 @@ function App() {
   });
 
   useEffect(() => {
-    if (shareToken || deckShareToken) return;
-    const titleKey = !token || !user ? 'login.signIn' : {
+    if (shareToken || deckShareToken || !token || !user) return;
+    const titleKey = {
       dashboard: 'nav.dashboard', 'add-cards': 'nav.addCards', collection: 'nav.collection',
       storage: 'nav.storage', deckbuilder: 'nav.deckBuilder', howto: 'nav.howto',
       settings: 'nav.settings', admin: 'nav.admin',
@@ -629,7 +629,7 @@ function App() {
       )}
       <header className="app-header">
         <div className="logo-section">
-          <h1 className="logo-text">Manafolio</h1>
+          <span className="logo-text" translate="no">Manafolio</span>
           <div className="logo-icon">
             <Logo />
           </div>
