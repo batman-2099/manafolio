@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../db');
-const { resolveCardPrice, parseSqliteUtc } = require('../utils/priceHelpers');
+const { resolveCardPrice, parseSqliteUtc, CARD_PRICE_SQL } = require('../utils/priceHelpers');
 const { normalizeMtgColorIdentity } = require('../utils/mtgColors');
 
 const router = express.Router();
@@ -192,11 +192,13 @@ router.get('/stats', async (req, res) => {
       if (row.card_id) addDistribution(row, row.quantity ?? 1, 'decks');
     }
 
-    // Get top most valuable cards (scoped to user)
-    const topValuableQuery = `
+    // Both Dashboard lists open the same editable entry in the inspector.
+    const dashboardEntries = `
       SELECT
-        c.id AS entry_id, c.location_id, (SELECT name FROM locations WHERE id = c.location_id) AS location_name,
-        (SELECT type FROM locations WHERE id = c.location_id) AS location_type,
+        c.id AS entry_id, c.location_id, l.name AS location_name, l.type AS location_type, c.added_at,
+        c.reverse_card_id, rc.name AS reverse_name, rc.printed_name AS reverse_printed_name,
+        rc.image_url AS reverse_image_url, rc.set_id AS reverse_set_id,
+        rc.set_name AS reverse_set_name, rc.number AS reverse_number,
         c.quantity, c.condition, c.printing, c.foil_treatment, c.language, c.purchase_price, c.is_trade, c.favorite, c.list_type,
         c.grader, c.grade, c.cert_number, c.market_value, c.missing, c.notes,
         cc.id as card_id, cc.name, cc.printed_name, cc.rarity, cc.set_name, cc.set_id, cc.number, cc.image_url,
@@ -205,16 +207,11 @@ router.get('/stats', async (req, res) => {
         cc.price_normal, cc.price_holofoil, cc.price_currency
       FROM collection c
       JOIN card_cache cc ON c.card_id = cc.id
-      WHERE c.user_id = ?${listFilter}${gameFilter}
-      ORDER BY CASE
-        -- Mirrors resolveCardPrice, market_value first. A PSA 10 valued at 40x its
-        -- raw price has to be able to reach this list, and ranking it by the raw
-        -- price is exactly how it never would.
-        WHEN c.market_value IS NOT NULL AND c.market_value > 0 THEN c.market_value
-        WHEN c.printing = 'Holofoil' AND cc.price_holofoil IS NOT NULL AND cc.price_holofoil > 0 THEN cc.price_holofoil
-        WHEN c.printing = 'Normal' AND cc.price_normal IS NOT NULL AND cc.price_normal > 0 THEN cc.price_normal
-        ELSE cc.price_trend
-      END DESC
+      LEFT JOIN card_cache rc ON c.reverse_card_id = rc.id
+      LEFT JOIN locations l ON c.location_id = l.id AND l.user_id = c.user_id
+      WHERE c.user_id = ?${listFilter}${gameFilter}`;
+    const topValuableQuery = `${dashboardEntries}
+      ORDER BY ${CARD_PRICE_SQL} DESC
       LIMIT 6
     `;
     const topValuableRows = await db.all(topValuableQuery, statsParams);
@@ -267,21 +264,7 @@ router.get('/stats', async (req, res) => {
     const mintRate = totalCards > 0 ? parseFloat(((nearMintCount / totalCards) * 100).toFixed(1)) : 0.0;
 
     // Recently added cards (most useful "what did I just add" glance)
-    const recentRows = await db.all(`
-      SELECT c.id AS entry_id, c.location_id, (SELECT name FROM locations WHERE id = c.location_id) AS location_name,
-             (SELECT type FROM locations WHERE id = c.location_id) AS location_type,
-             c.quantity, c.condition, c.printing, c.foil_treatment, c.language, c.purchase_price, c.added_at, c.is_trade, c.favorite, c.list_type,
-             c.grader, c.grade, c.cert_number, c.market_value, c.missing, c.notes,
-             cc.id as card_id, cc.name, cc.printed_name, cc.rarity, cc.set_name, cc.set_id, cc.number, cc.image_url,
-             cc.image_url_back, cc.name_back,
-             cc.game, cc.supertype, cc.subtypes, cc.types, cc.cmc, cc.color_identity,
-             cc.price_trend, cc.price_normal, cc.price_holofoil, cc.price_currency
-      FROM collection c
-      JOIN card_cache cc ON c.card_id = cc.id
-      WHERE c.user_id = ?${listFilter}${gameFilter}
-      ORDER BY c.added_at DESC
-      LIMIT 6
-    `, statsParams);
+    const recentRows = await db.all(`${dashboardEntries} ORDER BY c.added_at DESC LIMIT 6`, statsParams);
     const recentAdditions = recentRows.map(row => ({ ...row, price_trend: resolveCardPrice(row) }));
 
     const gainAbs = totalValue - totalSpent;

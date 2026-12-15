@@ -24,6 +24,23 @@ function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(storedBuf, verifyBuf);
 }
 
+// Local accounts only. Callers decide who may create one and which role to grant.
+async function createLocalUser({ username, password }, role) {
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+    return { error: 'Username and password are required' };
+  }
+  const cleanUsername = username.trim().toLowerCase();
+  if (cleanUsername.length < 3) return { error: 'Username must be at least 3 characters' };
+  if (password.length < 8) return { error: 'Password must be at least 8 characters' };
+
+  const result = await db.run(`
+    INSERT INTO users (username, password_hash, role, share_token, share_enabled)
+    VALUES (?, ?, ?, ?, 0) ON CONFLICT(username) DO NOTHING
+  `, [cleanUsername, db.hashPassword(password), role, crypto.randomBytes(16).toString('hex')]);
+  if (!result.changes) return { error: 'Username is already taken' };
+  return { id: result.lastID, username: cleanUsername };
+}
+
 async function generateSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date();
@@ -49,4 +66,4 @@ function sanitizeUser(user) {
   };
 }
 
-module.exports = { verifyPassword, generateSession, sanitizeUser };
+module.exports = { verifyPassword, createLocalUser, generateSession, sanitizeUser };

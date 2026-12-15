@@ -16,7 +16,7 @@ function powershell(script, env = process.env) {
 function registration() {
   return JSON.parse(powershell(`$key = '${uninstallKey}'; $exists = Test-Path $key; $location = if ($exists) { (Get-ItemProperty $key).InstallLocation } else { '' }; @{ Installed = $exists; Location = $location; Programs = [Environment]::GetFolderPath('Programs') } | ConvertTo-Json -Compress`));
 }
-async function run(executable, args, env) {
+async function run(executable, args, env, expectedCodes = [0]) {
   const child = spawn(executable, args, { env, windowsHide: true, stdio: 'inherit' });
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -27,7 +27,7 @@ async function run(executable, args, env) {
   try {
     const [code, signal] = await once(child, 'exit');
     assert.ok(!timedOut, `${executable} timed out`);
-    assert.equal(code, 0, `${executable} failed (${code}, ${signal})`);
+    assert.ok(expectedCodes.includes(code), `${executable} exited unexpectedly (${code}, ${signal})`);
   } finally { clearTimeout(timer); }
 }
 
@@ -54,6 +54,8 @@ async function main() {
   const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: local, APPDATA: path.join(home, 'AppData', 'Roaming'), MANAFOLIO_SMOKE_INSTALL: install };
   for (const key of ['PORT', 'HTTPS_PORT', 'DB_PATH', 'CV_MODEL_DIR', 'DEFAULT_ADMIN_PASSWORD', 'MANAFOLIO_MAC_APP', 'MANAFOLIO_WINDOWS_APP', 'APPIMAGE', 'ELECTRON_RUN_AS_NODE', 'MANAFOLIO_SMOKE_SIGNAL']) delete env[key];
   const silent = ['/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'];
+  const setup = (log, expectedCodes) => run(installer, [...silent, `/DIR=${install}`, `/GROUP=${group}`, '/TASKS=',
+    `/LOG=${path.join(output, `${log}.log`)}`], process.env, expectedCodes);
   const config = 'PORT=0\nHTTPS_PORT=\nCATALOG_AUTO_UPDATE=0\nBACKUP_INTERVAL_HOURS=0\n';
   const obsoleteFiles = ['desktop/obsolete-upgrade.dll', 'app/backend/src/obsolete-upgrade.js',
     'app/backend/node_modules/obsolete-upgrade/index.js', 'app/frontend/dist/assets/obsolete-upgrade.js', 'app/shared/obsolete-upgrade.json'];
@@ -67,7 +69,7 @@ async function main() {
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const preserved = attempt ? await fs.readFile(path.join(data, 'manafolio.db')) : null;
-      await run(installer, [...silent, `/DIR=${install}`, `/GROUP=${group}`, '/TASKS=', `/LOG=${path.join(output, `install-${attempt + 1}.log`)}`], process.env);
+      await setup(`install-${attempt + 1}`);
       installed = true;
       const current = registration();
       assert.equal(current.Installed, true);
@@ -115,6 +117,39 @@ async function main() {
           await fs.mkdir(path.dirname(destination), { recursive: true });
           await fs.writeFile(destination, sentinel);
         }
+        const database = await fs.readFile(path.join(data, 'manafolio.db'));
+        const checkRollback = async () => {
+          assert.deepEqual(registration(), current);
+          await fs.access(desktop);
+          await fs.access(path.join(install, 'manafolio-server.exe'));
+          assert.equal(await fs.readFile(manifestPath, 'utf8'), originalManifest);
+          assert.deepEqual(await fs.readFile(path.join(data, 'manafolio.db')), database);
+          assert.equal(await fs.readFile(path.join(data, '.env'), 'utf8'), config);
+          for (const file of [...obsoleteFiles, ...retainedFiles]) {
+            assert.equal(await fs.readFile(path.join(install, file), 'utf8'), sentinel, `Failed upgrade lost ${file}`);
+          }
+        };
+
+        // Windows locks a process's current directory against rename and deletion.
+        const cwd = process.cwd();
+        process.chdir(path.join(install, 'app', 'shared'));
+        try {
+          await setup('locked-upgrade', [7]);
+        } finally { process.chdir(cwd); }
+        await checkRollback();
+
+        // Force extraction to fail on the last [Files] entry, after staging succeeded.
+        const license = path.join(install, 'LICENSE');
+        const originalLicense = path.join(root, 'LICENSE');
+        await fs.rename(license, originalLicense);
+        await fs.mkdir(license);
+        try {
+          await setup('failed-extraction', [4, 5]);
+        } finally {
+          await fs.rmdir(license);
+          await fs.rename(originalLicense, license);
+        }
+        await checkRollback();
       }
     }
     const database = await fs.readFile(path.join(data, 'manafolio.db'));

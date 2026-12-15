@@ -132,6 +132,9 @@ async function main() {
     const retainedPair = await copy('front', 1, { ...f.linked, reverse_card_id: 'back' });
     await rejectsUnchanged(() => f.apply([card('front'), card('back')]));
     assert.equal((await row(retainedPair)).location_id, f.linked.location_id);
+    const spare = await copy('front', 1, f.linked);
+    await f.apply([card('front'), card('back')]);
+    assert.equal((await row(spare)).location_id, f.linked.location_id, 'retained front can release the pair for an added back');
     f = await fixture([card('front'), card('back')]);
     const pair = await copy('front', 1, { ...f.linked, reverse_card_id: 'back' });
     const standalone = await copy('front', 1, f.linked);
@@ -141,6 +144,21 @@ async function main() {
     f = await fixture([card('front')]);
     await copy('front', 1, { ...f.linked, reverse_card_id: 'back' });
     await rejectsUnchanged(() => f.apply([card('back')]), 400);
+
+    f = await fixture([card('a', 5000)]);
+    await copy('a', 5000, f.linked);
+    await copy('b', 5001, f.outside);
+    await rejectsUnchanged(() => f.apply([card('b', 5001)]));
+    f = await fixture();
+    await copy('a', 10001, f.linked);
+    await f.apply([card('a', 10001)]); // No per-copy work for already linked stacks.
+
+    f = await fixture();
+    await db.run("UPDATE locations SET type = 'Binder' WHERE id = ?", [f.outside.location_id]);
+    const untouched = await copy('b', 1, { ...f.outside, position: 8000 });
+    await copy('a', 1, f.outside);
+    await f.apply([card('a')]);
+    assert.equal((await row(untouched)).position, 8000, 'removing a card preserves sparse manual binder slots');
 
     // Source location, compartment locks, missing copies, malformed slabs and
     // foreign ownership never become eligible just because a delta needs them.

@@ -64,6 +64,27 @@ async function main() {
   assert.strictEqual((await update(999999, { quantity: 9 })).status, 404);
   assert.deepStrictEqual((await snapshot()).filter(entry => entry.id !== edited), untouched);
 
+  const { lastID: binder } = await db.run("INSERT INTO locations (name, type, sort_order, user_id) VALUES ('Pockets', 'Toploader Binder', 'custom', ?)", [user]);
+  const { lastID: page } = await db.run('INSERT INTO compartments (location_id, idx, capacity) VALUES (?, 1, 9)', [binder]);
+  const pocket = await add({ placed: false, quantity: 2 });
+  const neighbor = await add({ placed: false });
+  await db.run('UPDATE collection SET location_id = ?, compartment_id = ?, position = 8000 WHERE id = ?', [binder, page, pocket]);
+  assert.strictEqual((await update(neighbor, { compartment_id: page })).status, 200);
+  assert.strictEqual((await row(neighbor)).position, 10000, 'an explicit page append follows the last occupied pocket, even past capacity');
+  const fixed = await row(pocket);
+  const adjacent = await row(neighbor);
+  assert.strictEqual((await update(pocket, { reverse_card_id: null, quantity: 2, notes: 'Inspector note' })).status, 200);
+  assert.deepStrictEqual(await row(pocket), { ...fixed, notes: 'Inspector note' });
+  assert.strictEqual((await update(pocket, { quantity: 3, notes: 'Rejected' })).status, 409);
+  assert.deepStrictEqual(await row(pocket), { ...fixed, notes: 'Inspector note' }, 'overlap rolls back the whole edit');
+  assert.strictEqual((await update(pocket, { quantity: 1 })).status, 200);
+  assert.deepStrictEqual(await row(neighbor), adjacent, 'shrinking a fixed range leaves its neighbor untouched');
+  assert.strictEqual((await update(neighbor, { quantity: 4 })).status, 200);
+  assert.deepStrictEqual(await row(neighbor), { ...adjacent, quantity: 4 }, 'free overflow pockets remain usable');
+  await db.run("UPDATE locations SET sort_order = 'name-asc' WHERE id = ?", [binder]);
+  assert.strictEqual((await update(pocket, { quantity: 3 })).status, 200);
+  assert.deepStrictEqual([(await row(pocket)).position, (await row(neighbor)).position], [1000, 4000], 'automatic ordering makes room for all copies');
+
   const stacked = await add({ quantity: 4 });
   const before = await row(stacked);
   await db.initDb();

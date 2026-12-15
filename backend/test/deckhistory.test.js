@@ -73,6 +73,18 @@ const db = require('../src/db');
     assert.strictEqual(restored.cards.find(card => card.id === 'old').cmc, 3, 'deck detail carries mana value for the curve');
     assert.deepStrictEqual(await db.all('SELECT * FROM collection ORDER BY id'), inventory);
     assert.strictEqual((await history())[0].kind, 'restore');
+    // A preferred copy can change printing while it is not checked out.
+    await db.run("UPDATE collection SET card_id = 'new' WHERE id = ?", [source]);
+    const changed = (await request('GET', '/export?format=backup')).body;
+    assert.strictEqual((await request('POST', '/import/backup', changed, 2)).status, 200);
+    const changedDeck = await db.get('SELECT id FROM decks WHERE user_id = 2');
+    const preferred = await db.get("SELECT source_entry_id FROM deck_cards WHERE deck_id = ? AND card_id = 'old'", [changedDeck.id]);
+    assert.strictEqual(preferred.source_entry_id, -source);
+    const changedHistory = (await request('GET', `/decks/${changedDeck.id}/revisions`, undefined, 2)).body.revisions;
+    assert.strictEqual(changedHistory.find(row => row.kind === 'baseline').snapshot.cards.find(card => card.card_id === 'old').source_entry_id, -source);
+    changed.deck_card_allocations = [{ deck_id: id, card_id: 'old', entry_id: source, quantity: 1 }];
+    assert.strictEqual((await request('POST', '/import/backup', changed, 2)).status, 400, 'live reservations must still match');
+    assert.deepStrictEqual(await db.get('SELECT id FROM decks WHERE user_id = 2'), changedDeck);
     // An old source must not silently become an automatic selection after it is deleted.
     assert.strictEqual((await request('PUT', `/decks/${id}/editor`, draft)).status, 200);
     await db.run('DELETE FROM collection WHERE id = ?', [source]);

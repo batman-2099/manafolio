@@ -6,16 +6,27 @@ const db = require('./db');
 // file with no locking issues, even while the server is serving requests.
 
 const BACKUP_DIR = path.join(path.dirname(db.dbPath), 'backups');
+const DB_STEM = path.basename(db.dbPath, '.db');
 const KEEP_LAST = parseInt(process.env.BACKUP_KEEP_LAST, 10) || 10;
 
-function listBackups() {
+// A previous database name is valid for recovery, never for automatic retention.
+function backupInfo(file, stem) {
+  const match = /^([^/\\\0]+)\.(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3}Z)\.bak$/.exec(file);
+  if (!match || (stem !== undefined && match[1] !== stem)) return null;
+  const iso = `${match[2]}:${match[3]}:${match[4]}.${match[5]}`;
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime()) || date.toISOString() !== iso) return null;
+
+  const st = fs.lstatSync(path.join(BACKUP_DIR, file), { throwIfNoEntry: false });
+  if (!st?.isFile()) return null;
+  return { file, size: st.size, created_at: st.mtime.toISOString() };
+}
+
+function listBackups(stem) {
   if (!fs.existsSync(BACKUP_DIR)) return [];
   return fs.readdirSync(BACKUP_DIR)
-    .filter(f => f.endsWith('.bak'))
-    .map(f => {
-      const st = fs.statSync(path.join(BACKUP_DIR, f));
-      return { file: f, size: st.size, created_at: st.mtime.toISOString() };
-    })
+    .map(file => backupInfo(file, stem))
+    .filter(Boolean)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
@@ -23,12 +34,10 @@ function listBackups() {
 async function createBackup() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  // Derived from the live DB's name so it follows any rename instead of
-  // hardcoding one.
-  const dest = path.join(BACKUP_DIR, `${path.basename(db.dbPath, '.db')}.${stamp}.bak`);
+  const dest = path.join(BACKUP_DIR, `${DB_STEM}.${stamp}.bak`);
   await db.run(`VACUUM INTO ?`, [dest]);
 
-  for (const b of listBackups().slice(KEEP_LAST)) {
+  for (const b of listBackups(DB_STEM).slice(KEEP_LAST)) {
     fs.unlinkSync(path.join(BACKUP_DIR, b.file));
   }
 
@@ -39,7 +48,7 @@ async function createBackup() {
 // Snapshot unless the newest backup is younger than `hours`. Judged from the files
 // rather than from process uptime, so a restart neither skips nor repeats one.
 async function backupIfDue(hours) {
-  const [newest] = listBackups();
+  const [newest] = listBackups(DB_STEM);
   if (newest && Date.now() - Date.parse(newest.created_at) < hours * 60 * 60 * 1000) return null;
   return createBackup();
 }
@@ -67,4 +76,4 @@ function startAutoBackup() {
   }, Math.min(hours, 1) * 60 * 60 * 1000);
 }
 
-module.exports = { BACKUP_DIR, listBackups, createBackup, backupIfDue, startAutoBackup };
+module.exports = { BACKUP_DIR, backupInfo, listBackups, createBackup, backupIfDue, startAutoBackup };

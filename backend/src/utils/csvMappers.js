@@ -27,7 +27,7 @@ function marketplaceCsvRow(row, collector_number) {
 
 const STRATEGIES = {
   internal: (row) => ({
-    name: row['Name'] || row['card_name'] || row['Name'],
+    name: row['Name'] || row['card_name'],
     set_code: row['Set ID'] || row['set_code'] || row['Set Code'],
     set_name: row['Set Name'] || row['set_name'],
     collector_number: row['Card Number'] || row['card_number'] || row['number'],
@@ -63,6 +63,28 @@ const STRATEGIES = {
     game: 'mtg'
   })
 };
+
+const CSV_ALIASES = {
+  name: ['name', 'card name', 'card'],
+  quantity: ['quantity', 'count', 'qty'],
+  set_code: ['set id', 'set code', 'set', 'edition'],
+  collector_number: ['card number', 'collector number', 'number'],
+  condition: ['condition'],
+  printing: ['printing', 'foil'],
+  foil_treatment: ['foil treatment', 'foil type'],
+  language: ['language'],
+  purchase_price: ['purchase price', 'price'],
+  card_id: ['card id', 'id'],
+  reverse_card_id: ['reverse card id']
+};
+
+function suggestedCsvMapping(headers) {
+  const names = headers.map(header => header.toLowerCase().replaceAll('_', ' '));
+  return Object.fromEntries(Object.entries(CSV_ALIASES).map(([field, aliases]) => [
+    field, headers[names.findIndex(name => aliases.includes(name))] || ''
+  ]));
+}
+
 function mappedCsvRow(row, mapping) {
   const value = field => mapping[field] ? row[mapping[field]] : '';
   const printing = value('printing');
@@ -74,7 +96,8 @@ function mappedCsvRow(row, mapping) {
     reverse_card_id: value('reverse_card_id') || null,
     quantity: csvQuantity(value('quantity')),
     condition: CONDITION_MAP[value('condition').toLowerCase()] || 'Near Mint',
-    printing: /^(true|1|foil|holofoil)$/i.test(printing) ? 'Holofoil' : printing || 'Normal',
+    printing: /^(true|1|foil|holofoil)$/i.test(printing) ? 'Holofoil'
+      : /^(false|0)$/i.test(printing) ? 'Normal' : printing || 'Normal',
     ...((value('foil_treatment') || row['Foil Treatment']) ? { foil_treatment: value('foil_treatment') || row['Foil Treatment'] } : {}),
     language: value('language') || 'English',
     purchase_price: parseFloat(value('purchase_price')) || 0,
@@ -122,4 +145,4 @@ function parseManaboxText(data) {
   return [...items.values()];
 }
 
-module.exports = { parseThirdPartyCSV, parseManaboxText };
+module.exports = { parseThirdPartyCSV, parseManaboxText, suggestedCsvMapping };

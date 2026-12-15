@@ -13,7 +13,7 @@ const projectRoot = path.join(__dirname, '../../../');
 
 async function runTests() {
   const server = spawnServer(['-r', path.join(__dirname, 'scryfall-mock.js'), path.join(projectRoot, 'backend/src/server.js')], {
-    env: { ...process.env, DB_PATH: tmpDb }
+    env: { ...process.env, DB_PATH: tmpDb, DEFAULT_ADMIN_PASSWORD: 'test-admin-password', BACKUP_RESTORE_LIMIT_MB: '16', BACKUP_INTERVAL_HOURS: '0' }
   });
 
   try {
@@ -35,6 +35,25 @@ async function runTests() {
     const anonymousBody = await fetch(`${base}/api/import`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
     assert.strictEqual(anonymousBody.status, 401, 'large JSON bodies are not parsed for anonymous clients');
     console.log('PASS: large-body routes authenticate before parsing');
+
+    const restore = `${base}/api/import/backup`;
+    const json = { 'Content-Type': 'application/json' };
+    assert.strictEqual((await fetch(restore, { method: 'POST', headers: json, body: '{' })).status, 401);
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST', headers: json, body: JSON.stringify({ username: 'admin', password: 'test-admin-password' })
+    });
+    const headers = { ...json, Authorization: `Bearer ${(await login.json()).token}` };
+    const settings = await fetch(`${base}/api/settings`, { headers });
+    assert.strictEqual((await settings.json()).restore_limit_mb, 16);
+    const exported = await fetch(`${base}/api/export?format=backup`, { headers });
+    const document = await exported.text();
+    const exact = document + ' '.repeat(16 * 1024 * 1024 - Buffer.byteLength(document));
+    assert.strictEqual((await fetch(restore, { method: 'POST', headers, body: exact })).status, 200);
+    const oversized = await fetch(restore, { method: 'POST', headers, body: exact + ' ' });
+    assert.strictEqual(oversized.status, 413);
+    assert.match((await oversized.json()).error, /never split/i);
+    assert.strictEqual((await fetch(`${base}/api/import`, { method: 'POST', headers, body: exact })).status, 413);
+    console.log('PASS: complete restore uses its own authenticated size limit');
   } finally {
     await stopServer(server);
     for (const suffix of ['', '-wal', '-shm']) {

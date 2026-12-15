@@ -153,25 +153,24 @@ router.get('/collection/cert/:certNumber', searchLimiter, async (req, res) => {
     const game = /MAGIC|GATHERING/.test(brand) ? 'mtg' : null;
     if (!game) return res.status(400).json({ error: 'Unsupported certification game' });
     let candidates = [];
-    if (game) {
-      const name = psaApi.searchableName(cert.subject);
-      if (name) {
-        // Number included when PSA gave one: it is the single strongest
-        // discriminator between printings of the same name, and the search treats
-        // it as optional so a label without one still returns something.
-        const number = cert.card_number || '';
-        ({ cards: candidates } = await scryfallApi.searchCards({
-          name, number, userId: req.user.id,
-          allPrints: true, limit: 24,
-        }));
-        await attachOwnedQty(candidates, req.user.id);
-      }
+    const name = psaApi.searchableName(cert.subject);
+    if (name) {
+      // Number included when PSA gave one: it is the single strongest
+      // discriminator between printings of the same name, and the search treats
+      // it as optional so a label without one still returns something.
+      const number = cert.card_number || '';
+      ({ cards: candidates } = await scryfallApi.searchCards({
+        name, number, userId: req.user.id,
+        allPrints: true, limit: 24,
+      }));
+      await attachOwnedQty(candidates, req.user.id);
     }
     res.json({ cert, game, candidates });
   } catch (error) {
     // psaApi puts a caller-visible status on everything it throws; anything without
     // one is a genuine bug here rather than a bad cert number.
     const status = error.status || 500;
+    if (status === 401) res.set('X-Credential-Error', '1');
     if (status >= 500) console.error('cert lookup failed:', error.message);
     res.status(status).json({ error: status >= 500 ? 'Certification lookup failed' : error.message });
   }
@@ -1360,6 +1359,24 @@ router.post('/mtg-decks/:fileName/import', searchLimiter, async (req, res) => {
   }
 });
 
+// Capacity is advisory, but distinct binder pockets must not overlap.
+async function assertBinderPocketFree(card, stacking, compartmentId = card.compartment_id, position = card.position, swapId = card.id) {
+  const end = position + (stacking ? 1 : card.quantity) * 1000;
+  const occupants = await db.all(
+    `SELECT card_id, reverse_card_id, printing, foil_treatment, language, position
+     FROM collection WHERE compartment_id = ? AND user_id = ? AND id NOT IN (?, ?)
+       AND position < ? AND position + ${stacking ? '1' : 'quantity'} * 1000 > ?`,
+    [compartmentId, card.user_id, card.id, swapId, end, position]
+  );
+  if (occupants.some(other => !stacking || position !== other.position || stackKey(card) !== stackKey(other))) {
+    throw new AddCardError(409, 'Binder pocket is occupied');
+  }
+}
+
+const ENTRY_WITH_STORAGE = `
+  SELECT c.*, l.type AS location_type, l.sort_order, l.foil_sorting, l.allow_stacking
+  FROM collection c LEFT JOIN locations l ON l.id = c.location_id AND l.user_id = c.user_id`;
+
 // 4. Update Collection Entry
 router.put('/collection/:id', async (req, res) => {
   const { id } = req.params;
@@ -1412,7 +1429,7 @@ router.put('/collection/:id', async (req, res) => {
     const updates = [];
     const params = [];
 
-    if (req.body.reverse_card_id !== undefined) { updates.push('reverse_card_id = ?'); params.push(reverseCardId); }
+    if (reverseCardId !== entry.reverse_card_id) { updates.push('reverse_card_id = ?'); params.push(reverseCardId); }
     if (requestedQty !== null) { updates.push('quantity = ?'); params.push(requestedQty); }
     if (condition !== undefined) { updates.push('condition = ?'); params.push(condition); }
     if (printing !== undefined) { updates.push('printing = ?'); params.push(printing); }
@@ -1505,8 +1522,10 @@ router.put('/collection/:id', async (req, res) => {
       }
       params.push(id, req.user.id);
       await db.run(`UPDATE collection SET ${updates.join(', ')} WHERE id = ? AND user_id = ?`, params);
-      const updated = await db.get('SELECT * FROM collection WHERE id = ? AND user_id = ?', [id, req.user.id]);
-      if (reserved && (updated.card_id !== current.card_id || updated.reverse_card_id !== current.reverse_card_id || updated.list_type !== current.list_type)) {
+      const updated = await db.get(`${ENTRY_WITH_STORAGE} WHERE c.id = ? AND c.user_id = ?`, [id, req.user.id]);
+      const identityChanged = updated.card_id !== current.card_id || updated.reverse_card_id !== current.reverse_card_id;
+      const quantityChanged = updated.quantity !== current.quantity;
+      if (reserved && (identityChanged || listChanged)) {
         throw new AddCardError(409, 'Check in the deck before changing its checked-out card identity or inventory.');
       }
       if ((requestedQty !== null || grader !== undefined) && updated.cert_number && updated.quantity !== 1) {
@@ -1514,18 +1533,29 @@ router.put('/collection/:id', async (req, res) => {
       }
       // Freeze all legacy sources before quantity, identity or placement changes
       // can make fallback reservations switch to different physical copies.
-      if (requestedQty !== null || isMoving || language !== undefined || missing !== undefined || req.body.reverse_card_id !== undefined) {
+      if (quantityChanged || isMoving || identityChanged || updated.language !== current.language || updated.missing !== current.missing) {
         await freezeSources(sources);
       }
-    }
 
-    if ((isMoving || req.body.reverse_card_id !== undefined) && finalCompartmentId && finalLocationId) {
-      const loc = await db.get(`SELECT sort_order, foil_sorting FROM locations WHERE id = ? AND user_id = ?`, [finalLocationId, req.user.id]);
-      if (loc) await rebalanceCompartmentByScheme(db, finalCompartmentId, loc.sort_order, loc.foil_sorting);
+      if (updated.compartment_id && updated.location_type) {
+        const binder = isBinderType(updated.location_type);
+        const stackChanged = stackKey(updated) !== stackKey(current);
+        if (binder && updated.sort_order === 'custom') {
+          if (isMoving || (updated.allow_stacking ? stackChanged : updated.quantity > current.quantity)) {
+            await assertBinderPocketFree(updated, updated.allow_stacking);
+          }
+        } else if (isMoving || updated.reverse_card_id !== current.reverse_card_id
+          || (binder && !updated.allow_stacking && quantityChanged)
+          || ((binder || updated.allow_stacking) && stackChanged)) {
+          await rebalanceCompartmentByScheme(db, updated.compartment_id, updated.sort_order, updated.foil_sorting);
+        }
+      }
     }
     if (isMoving && entry.compartment_id && entry.compartment_id !== finalCompartmentId) {
-      const oldLoc = await db.get(`SELECT sort_order, foil_sorting FROM locations WHERE id = ? AND user_id = ?`, [entry.location_id, req.user.id]);
-      if (oldLoc) await rebalanceCompartmentByScheme(db, entry.compartment_id, oldLoc.sort_order, oldLoc.foil_sorting);
+      const oldLoc = await db.get(`SELECT type, sort_order, foil_sorting FROM locations WHERE id = ? AND user_id = ?`, [entry.location_id, req.user.id]);
+      if (oldLoc && !(isBinderType(oldLoc.type) && oldLoc.sort_order === 'custom')) {
+        await rebalanceCompartmentByScheme(db, entry.compartment_id, oldLoc.sort_order, oldLoc.foil_sorting);
+      }
     }
 
     return true;
@@ -1560,20 +1590,6 @@ router.post('/collection/:id/place', async (req, res) => {
 
       const isBinder = isBinderType(comp.loc_type);
 
-      // Capacity is advisory, but distinct binder pockets must not overlap.
-      const assertBinderPocketFree = async (compartmentId, position, card, stacking, excludedIds) => {
-        const occupants = await db.all(
-          `SELECT * FROM collection WHERE compartment_id = ? AND user_id = ? AND id NOT IN (?, ?)`,
-          [compartmentId, req.user.id, ...excludedIds]
-        );
-        const end = position + (stacking ? 1 : card.quantity) * 1000;
-        if (occupants.some(other => {
-          const otherEnd = other.position + (stacking ? 1 : other.quantity) * 1000;
-          return position < otherEnd && other.position < end
-            && !(stacking && position === other.position && stackKey(card) === stackKey(other));
-        })) throw new AddCardError(409, 'Binder pocket is occupied');
-      };
-
       if (swap_with) {
         const other = await db.get(`SELECT * FROM collection WHERE id = ? AND user_id = ?`, [swap_with, req.user.id]);
         if (!other) throw new AddCardError(400, 'Swap target not found');
@@ -1587,16 +1603,16 @@ router.post('/collection/:id/place', async (req, res) => {
         }
         // Identical copies join a stacking pocket rather than trading places.
         if (comp.allow_stacking && stackKey(entry) === stackKey(other)) {
-          if (isBinder) await assertBinderPocketFree(comp.id, other.position, entry, comp.allow_stacking, [entry.id, entry.id]);
+          if (isBinder) await assertBinderPocketFree(entry, comp.allow_stacking, comp.id, other.position);
           await db.run(`UPDATE collection SET compartment_id = ?, location_id = ?, position = ? WHERE id = ? AND user_id = ?`,
             [other.compartment_id, other.location_id, other.position, id, req.user.id]);
           return { message: 'Card stacked', placement: await describePlacement(db, id, req.user.id) };
         }
-        if (isBinder) await assertBinderPocketFree(comp.id, other.position, entry, comp.allow_stacking, [entry.id, other.id]);
+        if (isBinder) await assertBinderPocketFree(entry, comp.allow_stacking, comp.id, other.position, other.id);
         await db.run(`UPDATE collection SET compartment_id = ?, location_id = ?, position = ? WHERE id = ? AND user_id = ?`,
           [other.compartment_id, other.location_id, other.position, id, req.user.id]);
         if (entry.compartment_id && source && isBinderType(source.type)) {
-          await assertBinderPocketFree(entry.compartment_id, entry.position, other, source.allow_stacking, [other.id, other.id]);
+          await assertBinderPocketFree(other, source.allow_stacking, entry.compartment_id, entry.position);
         }
         await db.run(`UPDATE collection SET compartment_id = ?, location_id = ?, position = ? WHERE id = ? AND user_id = ?`,
           [entry.compartment_id, entry.location_id, entry.position, swap_with, req.user.id]);
@@ -1607,7 +1623,7 @@ router.post('/collection/:id/place', async (req, res) => {
 
       const sourceComp = entry.compartment_id;
       if (isBinder) {
-        await assertBinderPocketFree(comp.id, slot * 1000, entry, comp.allow_stacking, [entry.id, entry.id]);
+        await assertBinderPocketFree(entry, comp.allow_stacking, comp.id, slot * 1000);
         await db.run(`UPDATE collection SET compartment_id = ?, location_id = ?, position = ? WHERE id = ? AND user_id = ?`,
           [compartment_id, comp.loc_id, slot * 1000, id, req.user.id]);
       } else {
@@ -1740,11 +1756,30 @@ router.post('/collection/bulk', async (req, res) => {
       if (!allowed.includes(value)) return res.status(400).json({ error: `Invalid ${action}` });
       if (action === 'printing') {
         const affected = await db.withTransaction(async () => {
-          const entries = await db.all(`SELECT * FROM collection WHERE id IN (${placeholders}) AND user_id = ?`, [...ids, req.user.id]);
+          const entries = await db.all(`${ENTRY_WITH_STORAGE} WHERE c.id IN (${placeholders}) AND c.user_id = ?`, [...ids, req.user.id]);
+          const pockets = new Map();
+          const reorder = new Map();
           for (const entry of entries) {
             const treatment = resolveFoilTreatment(value, req.body.foil_treatment, entry);
+            if (value === entry.printing && treatment === entry.foil_treatment) continue;
             await db.run('UPDATE collection SET printing = ?, foil_treatment = ? WHERE id = ? AND user_id = ?',
               [value, treatment, entry.id, req.user.id]);
+            if (!entry.compartment_id) continue;
+            const binder = isBinderType(entry.location_type);
+            if (binder && entry.sort_order === 'custom') {
+              if (entry.allow_stacking) {
+                entry.printing = value;
+                entry.foil_treatment = treatment;
+                pockets.set(`${entry.compartment_id}:${entry.position}`, entry);
+              }
+            } else if (binder || entry.allow_stacking) {
+              reorder.set(entry.compartment_id, entry);
+            }
+          }
+          // A whole stack can change finish together. Check its final state, not a partial edit.
+          for (const entry of pockets.values()) await assertBinderPocketFree(entry, true);
+          for (const entry of reorder.values()) {
+            await rebalanceCompartmentByScheme(db, entry.compartment_id, entry.sort_order, entry.foil_sorting);
           }
           return entries.length;
         });

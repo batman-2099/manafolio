@@ -34,6 +34,8 @@ const { startHttps, selfSignedTls } = require('./utils/tls');
 
 
 const app = express();
+const restoreMiB = Number(process.env.BACKUP_RESTORE_LIMIT_MB);
+app.locals.restoreLimitMiB = Number.isSafeInteger(restoreMiB) && restoreMiB > 0 && restoreMiB <= 512 ? restoreMiB : 64;
 const PORT = process.env.PORT || 3001;
 
 // The model directory is created here, at startup, as the app's own user —
@@ -241,9 +243,9 @@ databaseInitialization
     // weekly is plenty — prices are on their own schedule below.
     setInterval(async () => {
       try {
-        await scryfallApi.fetchAndCacheSets(true);
+        const refreshed = await scryfallApi.fetchAndCacheSets(true);
         await loadSetsCache(db);
-        await autoUpdateCatalogs();
+        if (refreshed) await autoUpdateCatalogs();
       } catch (err) {
         console.error('Weekly sets refresh failed:', err);
       }
@@ -305,13 +307,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// gzip. Mounted HERE, above the routes, because it has to see a response to
-// compress it: sitting below the /api mounts it only ever reached the static
-// bundle, and every JSON body — a 5000-row collection among them — went out raw.
-//
-// It matters for the bundle too. The onnxruntime wasm the in-browser detector
-// loads is ~13 MB uncompressed, which is a long wait on a phone over wifi and,
-// worse, a stall that looks like a hang.
+// Compress API responses as well as static assets.
 app.use(compression());
 
 // Ahead of the bare '/api' mounts so nothing shadows it. Its reads are
@@ -320,6 +316,7 @@ app.use('/api/card-art', cardArtRoutes);
 // Import and scan/search requests carry large JSON payloads, so they authenticate
 // before parsing; the '/api' gate below then passes them straight through. All
 // other routes use the small default; card-art parses uploads after its own auth gate.
+app.post('/api/import/backup', authenticateToken, express.json({ limit: `${app.locals.restoreLimitMiB}mb` }));
 app.use(['/api/import', '/api/scan-match', '/api/search'], authenticateToken, express.json({ limit: '15mb' }));
 app.use(express.json({ limit: '1mb' }));
 
@@ -333,21 +330,7 @@ app.use('/api/shared', sharedRoutes);
 // gate rather than being authenticated twice.
 app.use('/api/admin', adminRoutes);
 
-// --- AUTHENTICATION GATE ---
-// ONE gate for every remaining /api route, rather than a router.use in each file.
-//
-// Per-router auth was both a hole and a cost. The hole: routers that forgot it
-// (tags, importExport, the audit-log handlers) were protected only because the
-// collection router is ALSO mounted at '/api' and its middleware ran first on the
-// way past — so authentication depended on the order of the lines below, and
-// reordering them would have silently exposed GET /api/export. Worse, an
-// unauthenticated request reaching one of those handlers threw on `req.user.id`
-// inside an async handler, which Express 4 does not catch: unhandled rejection,
-// and launch.js turns that into a process exit.
-//
-// The cost: /api/notes passed through the collection, storage and stats routers
-// on its way to notes, so it ran authenticateToken — and its sessions⋈users
-// SELECT — four times per request.
+// Authenticate every remaining API route independently of router order.
 app.use('/api', authenticateToken);
 
 // --- AUTHENTICATED API ROUTES ---
@@ -399,8 +382,11 @@ app.use((err, req, res, next) => {
   if (err && err.message === 'Not allowed by CORS') {
     return res.status(403).json({ error: 'Origin not allowed' });
   }
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON data' });
+  }
   if (err && err.type === 'entity.too.large') {
-    return res.status(413).json({ error: 'Upload too large. Try exporting/importing in smaller batches.' });
+    return res.status(413).json({ error: 'Upload too large. Check the server upload limit. Never split a complete backup.' });
   }
   console.error(err);
   res.status(500).json({ error: 'Internal server error' });

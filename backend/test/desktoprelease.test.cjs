@@ -21,26 +21,37 @@ assert.deepEqual(aliases(current.tag_name, { ...current, draft: true }, releases
 assert.deepEqual(aliases('v2.4.9', stable('v2.4.10'), [stable('v2.4.9'), stable('v2.4.10')]), [], 'patches compare numerically');
 
 function promotion(tag, latest, pages) {
-  const calls = [];
+  const published = [];
   const eligible = promote({ tag, repository: 'Owner/Manafolio' }, (command, args) => {
-    calls.push([command, ...args]);
-    if (command === 'gh') return JSON.stringify(args.at(-1).endsWith('/latest') ? latest : pages);
+    if (command === 'gh') {
+      assert.equal(args[0], 'api');
+      const endpoint = args.find(arg => arg.startsWith('repos/'))?.split('?')[0];
+      if (endpoint === 'repos/Owner/Manafolio/releases/latest') return JSON.stringify(latest);
+      assert.equal(endpoint, 'repos/Owner/Manafolio/releases');
+      assert.ok(args.includes('--paginate') && args.includes('--slurp'), 'check every release page');
+      return JSON.stringify(pages);
+    }
     assert.equal(command, 'docker');
+    assert.equal(args.slice(0, 3).join(' '), 'buildx imagetools create');
+    assert.equal(args.at(-1), `ghcr.io/owner/manafolio:${tag.slice(1)}`, 'promote only the verified image');
+    const targets = args.filter((_, i) => ['-t', '--tag'].includes(args[i - 1]));
+    assert.ok(targets.length, 'never publish without an eligible alias');
+    published.push(...targets);
   });
-  return { eligible, calls };
+  return { eligible, published: published.sort() };
 }
 const promoted = promotion(current.tag_name, current, [[old], [current]]);
-assert.deepEqual(promoted.calls.at(-1), ['docker', 'buildx', 'imagetools', 'create', '-t', 'ghcr.io/owner/manafolio:latest', '-t', 'ghcr.io/owner/manafolio:2.4', 'ghcr.io/owner/manafolio:2.4.2']);
-assert.deepEqual(promoted.calls[1], ['gh', 'api', '--paginate', '--slurp', 'repos/Owner/Manafolio/releases?per_page=100']);
+assert.deepEqual(promoted.eligible, ['latest', '2.4']);
+assert.deepEqual(promoted.published, ['ghcr.io/owner/manafolio:2.4', 'ghcr.io/owner/manafolio:latest']);
 const stale = promotion(old.tag_name, current, [[old], [current]]);
 assert.deepEqual(stale.eligible, []);
-assert.ok(stale.calls.every(([command]) => command !== 'docker'), 'a stale queued run must recheck both aliases');
-assert.deepEqual(promotion(current.tag_name, nextMinor, [[nextMinor], releases]).eligible, ['2.4']);
-assert.deepEqual(promotion(rc.tag_name, rc, [releases]).calls, []);
-const failedCalls = [];
+assert.deepEqual(stale.published, [], 'a stale queued run must recheck both aliases');
+const minor = promotion(current.tag_name, nextMinor, [[nextMinor], releases]);
+assert.deepEqual(minor.eligible, ['2.4']);
+assert.deepEqual(minor.published, ['ghcr.io/owner/manafolio:2.4']);
+assert.deepEqual(promote({ tag: rc.tag_name }, () => assert.fail('release candidates must not run commands')), []);
 assert.throws(() => promote({ tag: current.tag_name, repository: 'Owner/Manafolio' }, command => {
-  failedCalls.push(command);
+  assert.equal(command, 'gh', 'API errors must not publish aliases');
   throw new Error('API unavailable');
 }), /API unavailable/);
-assert.deepEqual(failedCalls, ['gh'], 'API errors must not publish aliases');
 console.log('Release policy preserves latest and minor aliases across stale runs, pagination, drafts, and prereleases.');

@@ -82,12 +82,14 @@ export default function DeckHistory({ deck, saved, unsaved, onClose, onRestored,
     setError('');
     try {
       const response = await fetch(`/api/decks/${deck.id}/revisions/${fromId}/restore`, { method: 'POST' });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || t('history.error'));
-      await onRestored();
-      onClose();
-    } catch (err) { setError(err.message); }
-    finally { setBusy(false); }
+      if (!response.ok) throw new Error((await response.json()).error || t('history.error'));
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+      return;
+    }
+    onClose();
+    onRestored();
   };
   return <Modal onClose={() => { if (!busy) onClose(); }} aria-labelledby="deck-history-title">
     <section className="glass-panel deck-history-panel">

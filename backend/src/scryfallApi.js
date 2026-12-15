@@ -733,9 +733,12 @@ async function fetchAndCacheSets(force = false) {
         ]
       );
     }
+    require('./cardSets').rememberScryfallSets(sets);
     console.log(`Cached ${sets.length} MTG sets.`);
+    return true;
   } catch (error) {
     console.error('Error fetching MTG sets from Scryfall:', error.message);
+    return false;
   }
 }
 

@@ -81,8 +81,8 @@ window.fetch = function (input, options = {}) {
     };
   }
   return originalFetch(input, finalOptions).then(response => {
-    if (response.status === 401 && url.startsWith('/api/') && !isPublicOrAuthRoute && token === localStorage.getItem('manafolio_token')) {
-      // Dispatch custom event to trigger logout without page refresh
+    if (response.status === 401 && url.startsWith('/api/') && !isPublicOrAuthRoute &&
+        token === localStorage.getItem('manafolio_token') && response.headers.get('X-Credential-Error') !== '1') {
       window.dispatchEvent(new Event('manafolio_logout'));
     }
     if (token && token === localStorage.getItem('manafolio_token') && url.startsWith('/api/')) {

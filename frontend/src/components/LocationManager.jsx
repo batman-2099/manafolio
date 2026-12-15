@@ -818,16 +818,19 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     const file = event.target.files[0];
     event.target.value = '';
     if (!file || containerImportBusy.current) return;
+    const token = localStorage.getItem('manafolio_token');
     containerImportBusy.current = true;
     setImportingContainer(true);
     try {
       const text = await file.text().catch(() => { throw new Error(t('settings.errReadFile')); });
+      if (!containerImportInput.current || token !== localStorage.getItem('manafolio_token')) return;
       const response = await fetch('/api/import-container', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ data: text, name: file.name.replace(/\.[^.]+$/, '') })
       });
       const data = await response.json();
+      if (token !== localStorage.getItem('manafolio_token')) return;
       if (Array.isArray(data.items)) {
         setContainerImportExpanded(false);
         setShowCreate(false);

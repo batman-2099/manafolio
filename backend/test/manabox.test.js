@@ -196,6 +196,19 @@ async function testImportRoute() {
       items: [{ name: 'Caldera Kavu', quantity: 2 }]
     });
     assert.deepStrictEqual(bulkCalls.at(-1).map(row => [row.name, row.set_id, row.number, row.printing]), [['Caldera Kavu', 'PLS', '58', 'Holofoil']]);
+    for (const [column, foil, printing] of [['Qty', 'false', 'Normal'], ['Count', '0', 'Normal'], ['Quantity', '1', 'Holofoil']]) {
+      const body = { format: 'internal', data: `Name,Set code,Card number,${column},Foil\nCaldera Kavu,PLS,58,3,${foil}` };
+      await previewHandler({ body: { ...body, suggestMapping: true } }, preview);
+      assert.deepStrictEqual(preview.body.errors, []);
+      assert.strictEqual(preview.body.quantity, 3);
+      assert.strictEqual(preview.body.mapping.quantity, column);
+      assert.strictEqual(preview.body.mapping.printing, 'Foil');
+      await handler({ body: { ...body, mapping: preview.body.mapping }, user: { id: 1 } }, res);
+      assert.strictEqual(res.statusCode, 200, JSON.stringify(res.body));
+      assert.strictEqual(res.body.summary.added.copies, preview.body.quantity);
+      assert.deepStrictEqual(await db.get('SELECT quantity, printing FROM collection ORDER BY id DESC LIMIT 1'),
+        { quantity: 3, printing });
+    }
     const englishId = 'mtg-00000000-0000-4000-8000-000000000031';
     const germanId = 'mtg-00000000-0000-4000-8000-000000000034';
     await db.run(`UPDATE card_cache SET language = 'English', set_id = 'pls', number = '58' WHERE id = ?`, [englishId]);

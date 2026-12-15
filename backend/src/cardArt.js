@@ -14,7 +14,7 @@ const db = require('./db');
 // User art wins so a local fix is never overwritten by a release, and so somebody
 // can replace bundled art they think is wrong without editing the image.
 const BUNDLED_DIR = path.join(__dirname, '../../shared/card-art');
-const USER_DIR = path.join(path.dirname(db.dbPath), 'card-art');
+const USER_DIR = path.resolve(path.dirname(db.dbPath), 'card-art');
 
 // The widest the app ever displays a card (the inspector's zoom). Scryfall's own
 // `png` size is 745x1040, so this matches the sharpest art the rest of the

@@ -1897,6 +1897,7 @@
   "settings.exportJson": "Export JSON",
   "settings.exportBackup": "Complete Backup",
   "settings.importBackup": "Import Backup",
+  "settings.restoreLimit": "This backup exceeds the server’s {limit} MiB restore limit. Keep the file intact and ask the administrator to raise BACKUP_RESTORE_LIMIT_MB before restoring.",
   "settings.confirmImport": "Import \"{file}\"? Cards from this file will be merged into your existing collection. This cannot be undone.",
   "settings.confirmRestore": "Restore \"{file}\"? This replaces all cards, storage containers, and decks in your account. This cannot be undone.",
   "settings.importing": "Importing collection...",

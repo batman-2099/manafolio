@@ -12,14 +12,19 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manafolio-card-art-'));
   const dbPath = path.join(dir, 'test.db');
   const server = spawnServer(['-r', path.join(__dirname, 'e2e/scryfall-mock.js'), path.join(__dirname, '../src/server.js')], {
+    cwd: dir, modelDir: 'models',
     env: {
-      DB_PATH: dbPath, DEFAULT_ADMIN_PASSWORD: '', BACKUP_INTERVAL_HOURS: '0',
+      DB_PATH: 'test.db', DEFAULT_ADMIN_PASSWORD: '', BACKUP_INTERVAL_HOURS: '0',
       OIDC_ENABLED: 'false', CATALOG_AUTO_UPDATE: '0', TRUST_PROXY: '',
       MOCK_SCRYFALL_ERROR: 'false', MOCK_SCRYFALL_DELAY: 'false',
     },
   });
   try {
     const base = `http://127.0.0.1:${await waitForServer(server)}`;
+    fs.writeFileSync(path.join(dir, 'models', 'cornelius.onnx'), 'browser model fixture');
+    const model = await fetch(`${base}/models/cornelius.onnx`);
+    assert.strictEqual(model.status, 200, 'relative CV_MODEL_DIR serves the browser detector');
+    assert.strictEqual(await model.text(), 'browser model fixture');
     const db = new sqlite3.Database(dbPath);
     try {
       await new Promise((resolve, reject) => db.run(
@@ -80,7 +85,7 @@ async function main() {
       assert.strictEqual(smallDefault.status, 413, `${route} retains the 1 MiB parser limit`);
       await smallDefault.text();
     }
-    console.log('PASS: production art upload limits, authenticated parsing, normalization and public reads');
+    console.log('PASS: production art upload limits, authenticated parsing, normalization and public reads from relative art and model paths');
   } finally {
     await stopServer(server);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

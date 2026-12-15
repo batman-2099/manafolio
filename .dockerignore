@@ -36,8 +36,8 @@ pnpm-debug.log*
 **/*.sqlite-wal
 **/*.sqlite-shm
 backend/database
-.env
-.env.*
+**/.env
+**/.env.*
 # Per-user credentials may live beside a custom DB_PATH.
 **/codex
 

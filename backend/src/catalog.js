@@ -74,10 +74,11 @@ function stop() {
 async function newSetCount(game, lang = 'English') {
   if (game !== 'mtg') throw new Error('Unsupported game');
   try {
+    const bare = (id) => String(id).toLowerCase().replace(/^mtg-/, '');
     // Do not repeatedly rebuild sets the provider cannot serve.
     const gaps = new Set((await db.all(
       `SELECT set_id FROM set_data_gaps WHERE game = ? AND language = ?`, [game, lang]
-    ).catch(() => [])).map(r => String(r.set_id).toLowerCase()));
+    ).catch(() => [])).map(r => bare(r.set_id)));
 
     // Scoped to the language, or a Spanish catalog would be measured against the
     // ENGLISH cache and report whatever English happens to be missing: measured
@@ -97,18 +98,21 @@ async function newSetCount(game, lang = 'English') {
     const cached = new Set((await db.all(
       `SELECT DISTINCT LOWER(set_id) sid FROM card_cache WHERE game = ? AND language = ?`,
       [game, lang]
-    )).map(r => r.sid));
-    const rows = await db.all(
-      `SELECT id FROM sets WHERE game = ? AND COALESCE(total, 0) > 0`, [game]
+    )).map(r => bare(r.sid)));
+    // On a cold start the legacy sets table is all the panel has. The weekly
+    // scheduler runs only after a successful refresh supplies family metadata.
+    const rows = await cardSets.cachedBuildSets() ?? await db.all(
+      `SELECT id AS code FROM sets WHERE game = ? AND COALESCE(total, 0) > 0`, [game]
     );
-    // The `sets` table prefixes ids ("mtg-fdn") while card_cache
-    // holds the bare code ("fdn"). Both forms are checked, which is what the OR in
-    // the old query did — dropping either one reports every set as new.
-    const bare = (id) => String(id).toLowerCase().replace(/^mtg-/, '');
-    return rows.filter(r =>
-      !gaps.has(bare(r.id))
-      && !cached.has(String(r.id).toLowerCase())
-      && !cached.has(bare(r.id))).length;
+    let missing = 0;
+    for (const row of rows) {
+      const code = bare(row.code);
+      if (cached.has(code) || gaps.has(code)) continue;
+      // Older builds recorded a single gap for the entire queried family.
+      if (row.parent_set_code && gaps.has(bare(row.parent_set_code))) continue;
+      missing++;
+    }
+    return missing;
   } catch {
     return null;
   }
@@ -229,24 +233,12 @@ async function cachePhase(job) {
     try {
       const got = await cardSets.cacheSetCards(job.game, set, job.lang);
       cards += got.length;
-      // Data appeared for a set previously recorded as empty: forget the gap so it
-      // counts as a normal set again.
-      await db.run(`DELETE FROM set_data_gaps WHERE game = ? AND language = ? AND set_id = ?`,
-        [job.game, job.lang, String(set).toLowerCase()]).catch(() => {});
     } catch (e) {
       // A set with no cards in this language is an expected gap, not a failure —
       // provider coverage is patchy per language and treating gaps as errors
       // would abort every non-English build partway through.
-      if (!e.absent) failed++;
-      else {
-        gaps++;
-        // Remember it, so the panel stops telling the user to build a set the
-        // provider cannot serve and the auto-update stops chasing it.
-        await db.run(
-          `INSERT OR REPLACE INTO set_data_gaps (game, language, set_id, reason) VALUES (?, ?, ?, ?)`,
-          [job.game, job.lang, String(set).toLowerCase(), e.message.slice(0, 200)]
-        ).catch(() => {});
-      }
+      if (e.absent) gaps++;
+      else failed++;
     }
     job.done++;
   }

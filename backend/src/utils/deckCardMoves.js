@@ -1,6 +1,6 @@
 const db = require('../db');
-const { planCardSources, sourceEntries, checkedOutSources, freezeSources, deckCardSources, moveContainerCopies, resolveCompartmentAndPosition } = require('./collectionHelpers');
-const { rebalanceCompartmentByScheme } = require('./compartmentSort');
+const { planCardSources, sourceEntries, checkedOutSources, freezeSources, deckCardSources, moveContainerCopies,
+  resolveCompartmentAndPosition, assertMoveCount, rebalanceAfterMove } = require('./collectionHelpers');
 
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const positiveId = value => Number.isSafeInteger(value) && value > 0;
@@ -98,28 +98,27 @@ async function moveDeckCardChanges({ userId, deck, beforeCards, afterCards, move
     return sourceEntries(candidates, request, game).filter(entry => card.kind === 'retained'
       || (!entry.location_locked && !entry.compartment_locked));
   };
-  const originalRequests = [...retained, ...removed];
-  const originalPlans = planCardSources(entries, originalRequests, deck.game, new Map(), selectable);
-  const allocated = new Map();
-  for (const plan of originalPlans) {
-    for (const [id, quantity] of plan) allocated.set(id, (allocated.get(id) || 0) + quantity);
-  }
-  const additionPlans = planCardSources(entries, added, deck.game, allocated, selectable);
-  const removalPlans = originalPlans.slice(retained.length);
+  // Later faces can require reassignment of earlier paired-token choices.
+  const plans = planCardSources(entries, [...retained, ...removed, ...added], deck.game, new Map(), selectable);
+  const removalPlans = plans.slice(retained.length, retained.length + removed.length);
+  const additionPlans = plans.slice(retained.length + removed.length);
   if (removed.some((card, index) => total(removalPlans[index]) !== card.quantity)
     || added.some((card, index) => total(additionPlans[index]) !== card.quantity)) {
     fail('Not enough eligible copies for these changes. Check linked storage, selected sources, missing cards, locks and deck reservations.');
   }
 
+  let moveCount = removed.reduce((sum, card) => sum + card.quantity, 0);
+  for (const plan of additionPlans) {
+    for (const [id, quantity] of plan) {
+      if (byId.get(id).location_id !== deck.container_id) moveCount += quantity;
+    }
+  }
+  assertMoveCount(moveCount);
+
   // Freeze every legacy reservation before the first move changes source order.
   await freezeSources(reservations);
+  const noReservedSources = []; // Reserved stacks were excluded before planning.
   const touched = new Set();
-  async function rebalance(compartmentId) {
-    if (!compartmentId) return;
-    const location = await db.get(`SELECT l.sort_order, l.foil_sorting FROM locations l
-      JOIN compartments cp ON cp.location_id = l.id WHERE cp.id = ? AND l.user_id = ?`, [compartmentId, userId]);
-    await rebalanceCompartmentByScheme(db, compartmentId, location.sort_order, location.foil_sorting);
-  }
   async function movePlan(plan, destination) {
     const movedIds = [];
     for (const [id, quantity] of plan) {
@@ -137,10 +136,10 @@ async function moveDeckCardChanges({ userId, deck, beforeCards, afterCards, move
         });
         if (placement.rejected) fail('The selected container has no eligible space for these cards.');
         const moved = await moveContainerCopies(userId, destination, placement.compartment_id,
-          [{ ...entry, available: 1 }], 1, placement);
+          [{ ...entry, available: 1 }], 1, placement, noReservedSources);
         movedIds.push(...moved.get(id));
         if (entry.compartment_id) touched.add(entry.compartment_id);
-        await rebalance(placement.compartment_id);
+        await rebalanceAfterMove(placement.compartment_id, userId);
       }
     }
     return movedIds;
@@ -150,7 +149,7 @@ async function moveDeckCardChanges({ userId, deck, beforeCards, afterCards, move
   for (let index = 0; index < added.length; index++) {
     addedIds.set(added[index].card_id, await movePlan(additionPlans[index], deck.container_id));
   }
-  for (const compartmentId of touched) await rebalance(compartmentId);
+  for (const compartmentId of touched) await rebalanceAfterMove(compartmentId, userId);
 
   // A stack split leaves its old ID outside. Follow the actual linked copies,
   // not the now-smaller original stack or an entry moved out with a removed face.
@@ -159,7 +158,7 @@ async function moveDeckCardChanges({ userId, deck, beforeCards, afterCards, move
       card.source_entry_id = null;
     } else if (card.source_entry_id != null) {
       const index = retained.findIndex(row => row.card_id === card.card_id);
-      const plan = originalPlans[index];
+      const plan = plans[index];
       const linked = addedIds.get(card.card_id);
       const originalSource = card.source_entry_id;
       const retainedLinkedSource = plan?.get(originalSource) && byId.get(originalSource)?.location_id === deck.container_id;

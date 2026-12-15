@@ -2,12 +2,12 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { importLimiter } = require('../middleware/auth');
-const { parseThirdPartyCSV, parseManaboxText } = require('../utils/csvMappers');
+const { parseThirdPartyCSV, parseManaboxText, suggestedCsvMapping } = require('../utils/csvMappers');
 const scryfallApi = require('../scryfallApi');
 const { generateExportCSV } = require('../utils/csvExporters');
 const { resolveCardPrice } = require('../utils/priceHelpers');
 const { isBinderType } = require('../utils/compartmentSort');
-const { assertStorageInventory, checkedOutSources, freezeSources, moveContainerCopies } = require('../utils/collectionHelpers');
+const { assertStorageInventory, checkedOutSources, freezeSources, moveContainerCopies, assertMoveCount } = require('../utils/collectionHelpers');
 const { normalizeCardBack } = require('../utils/cardBack');
 const { normalizeUploadedImage } = require('../utils/uploadedImage');
 const storageUnitTypes = require('../../../shared/storageUnitTypes.json');
@@ -18,7 +18,11 @@ const foilTreatments = require('../../../shared/foilTreatments.json');
 const validImportQuantity = quantity => Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 2147483647;
 
 function parseCsvRows(data) {
-  const records = [];
+  const rows = [];
+  const lines = [];
+  let headers;
+  let line = 1;
+  let start = 1;
   let values = [];
   let value = '';
   let quoted = false;
@@ -30,11 +34,21 @@ function parseCsvRows(data) {
   };
   const finishRecord = () => {
     finishValue();
-    if (values.some(cell => cell !== '')) records.push(values);
+    if (values.some(cell => cell !== '')) {
+      if (!headers) headers = values;
+      else {
+        if (values.length !== headers.length) {
+          throw Object.assign(new Error(`Row ${start}: Expected ${headers.length} columns, found ${values.length}.`), { status: 400 });
+        }
+        rows.push(Object.fromEntries(headers.map((header, index) => [header, values[index]])));
+        lines.push(start);
+      }
+    }
     values = [];
   };
   for (let index = 0; index < (typeof data === 'string' ? data.length : 0); index++) {
     const char = data[index];
+    if (char === '\r' || (char === '\n' && data[index - 1] !== '\r')) line++;
     if (char === '"') {
       if (quoted && data[index + 1] === '"') {
         value += '"';
@@ -46,16 +60,14 @@ function parseCsvRows(data) {
     } else if (char === ',' && !quoted) finishValue();
     else if ((char === '\n' || char === '\r') && !quoted) {
       finishRecord();
+      start = line;
       if (char === '\r' && data[index + 1] === '\n') index++;
     } else value += char;
   }
   if (quoted) throw Object.assign(new Error('CSV contains an unterminated quoted field'), { status: 400 });
   finishRecord();
-  if (records.length <= 1) throw Object.assign(new Error('CSV file is empty or missing headers'), { status: 400 });
-  const [headers, ...dataRows] = records;
-  const rows = dataRows.filter(values => values.length >= headers.length)
-    .map(values => Object.fromEntries(headers.map((header, index) => [header, values[index]])));
-  return { headers, rows };
+  if (!rows.length) throw Object.assign(new Error('CSV file is empty or missing headers'), { status: 400 });
+  return { headers, rows, lines };
 }
 function csvFormat(headers, format) {
   const names = headers.map(header => header.toLowerCase());
@@ -76,49 +88,35 @@ async function parseCompleteBackup(data) {
   if (!backup || backup.format !== 'manafolio-backup' || backup.version !== 1 || !arrays.every(key => Array.isArray(backup[key]))) {
     throw new Error('Invalid backup file');
   }
-  for (const key of ['collection', 'locations', 'compartments', 'decks']) {
-    if (backup[key].some(row => !row || !Number.isSafeInteger(row.id) || row.id < 1)
-        || new Set(backup[key].map(row => row.id)).size !== backup[key].length) {
-      throw new Error(`Invalid backup ${key} IDs`);
+  const indexRows = key => {
+    const index = new Map();
+    for (const row of backup[key]) {
+      const id = row?.id;
+      const valid = key === 'card_cache' ? typeof id === 'string' : Number.isSafeInteger(id) && id > 0;
+      if (!valid || index.has(id)) throw new Error(`Invalid backup ${key === 'card_cache' ? 'card' : key} IDs`);
+      index.set(id, row);
     }
-  }
-  if (backup.card_cache.some(row => !row || typeof row.id !== 'string')
-      || new Set(backup.card_cache.map(row => row.id)).size !== backup.card_cache.length) {
-    throw new Error('Invalid backup card IDs');
-  }
+    return index;
+  };
+  const entries = indexRows('collection');
+  const locations = indexRows('locations');
+  const compartments = indexRows('compartments');
+  const decks = indexRows('decks');
+  const cachedCards = indexRows('card_cache');
+  const allowedValues = {
+    printing_treatments: ['regular', 'borderless', 'extendedart', 'showcase', 'retro', 'fullart'],
+    produced_mana: ['W', 'U', 'B', 'R', 'G', 'C'],
+    finishes: ['nonfoil', 'foil', 'etched']
+  };
+  const fields = ['types', 'subtypes', 'color_identity', 'promo_types', ...Object.keys(allowedValues)];
   for (const card of backup.card_cache) {
-    if (card.printing_treatments == null) continue;
-    let treatments;
-    try {
-      treatments = typeof card.printing_treatments === 'string' ? JSON.parse(card.printing_treatments) : null;
-    } catch {
-      throw new Error('Invalid backup printing treatments');
-    }
-    if (!Array.isArray(treatments) || treatments.some(value =>
-      !['regular', 'borderless', 'extendedart', 'showcase', 'retro', 'fullart'].includes(value))) {
-      throw new Error('Invalid backup printing treatments');
-    }
-  }
-  for (const card of backup.card_cache) {
-    if (card.produced_mana == null) continue;
-    let mana;
-    try {
-      mana = typeof card.produced_mana === 'string' ? JSON.parse(card.produced_mana) : null;
-    } catch {
-      throw new Error('Invalid backup produced mana');
-    }
-    if (!Array.isArray(mana) || mana.some(value => !['W', 'U', 'B', 'R', 'G', 'C'].includes(value))) {
-      throw new Error('Invalid backup produced mana');
-    }
-  }
-  for (const card of backup.card_cache) {
-    for (const field of ['types', 'subtypes', 'color_identity', 'finishes', 'promo_types']) {
+    for (const field of fields) {
       if (card[field] == null) continue;
       let values;
       try { values = typeof card[field] === 'string' ? JSON.parse(card[field]) : null; } catch {}
-      if (!Array.isArray(values) || values.some(value => typeof value !== 'string' ||
-          (field === 'finishes' && !['nonfoil', 'foil', 'etched'].includes(value)))) {
-        throw new Error(`Invalid backup ${field}`);
+      const allowed = allowedValues[field];
+      if (!Array.isArray(values) || values.some(value => typeof value !== 'string' || (allowed && !allowed.includes(value)))) {
+        throw new Error(`Invalid backup ${field.replace('_', ' ')}`);
       }
     }
   }
@@ -167,26 +165,24 @@ async function parseCompleteBackup(data) {
         || !Number.isFinite(Date.parse(card.last_verified_at))))) {
     throw new Error('Invalid backup card verification date');
   }
-  if (backup.decks.some(deck => !['collection', 'arena', 'graveyard'].includes(deck.inventory_type ?? 'collection')
-      || ((deck.inventory_type ?? 'collection') !== 'collection' && (deck.checked_out || deck.checked_out_at != null)))) {
-    throw new Error('Invalid backup deck inventory or checkout state');
-  }
-  if (backup.decks.some(deck => ['wins', 'losses'].some(key => Object.hasOwn(deck, key)
-      && (!Number.isInteger(deck[key]) || deck[key] < 0 || deck[key] > 2147483647)))) {
-    throw new Error('Invalid backup deck record');
-  }
-  if (backup.decks.some(deck => Object.hasOwn(deck, 'sleeved')
-      && (!Number.isInteger(deck.sleeved) || deck.sleeved < 0 || deck.sleeved > 3))) {
-    throw new Error('Invalid backup deck sleeves');
-  }
-  if (backup.decks.some(deck => deck.notes != null && typeof deck.notes !== 'string')) {
-    throw new Error('Invalid backup deck notes');
-  }
   if (backup.locations.some(location => Object.hasOwn(location, 'sleeved')
       && (!Number.isInteger(location.sleeved) || location.sleeved < 0 || location.sleeved > 3))) {
     throw new Error('Invalid backup container sleeves');
   }
   for (const deck of backup.decks) {
+    const inventory = deck.inventory_type ?? 'collection';
+    if (!['collection', 'arena', 'graveyard'].includes(inventory)
+        || (inventory !== 'collection' && (deck.checked_out || deck.checked_out_at != null))) {
+      throw new Error('Invalid backup deck inventory or checkout state');
+    }
+    if (['wins', 'losses'].some(key => Object.hasOwn(deck, key)
+        && (!Number.isInteger(deck[key]) || deck[key] < 0 || deck[key] > 2147483647))) {
+      throw new Error('Invalid backup deck record');
+    }
+    if (Object.hasOwn(deck, 'sleeved') && (!Number.isInteger(deck.sleeved) || deck.sleeved < 0 || deck.sleeved > 3)) {
+      throw new Error('Invalid backup deck sleeves');
+    }
+    if (deck.notes != null && typeof deck.notes !== 'string') throw new Error('Invalid backup deck notes');
     Object.assign(deck, await normalizeCardBack({
       color: Object.hasOwn(deck, 'card_back_color') ? deck.card_back_color : null,
       image: Object.hasOwn(deck, 'card_back_image') ? deck.card_back_image : null
@@ -200,66 +196,64 @@ async function parseCompleteBackup(data) {
     throw Object.assign(new Error('Unsupported backup card ID or game'), { status: 400 });
   }
 
-  const cardIds = new Set(backup.card_cache.map(card => card.id));
-  const cachedCards = new Map(backup.card_cache.map(card => [card.id, card]));
-  for (const entry of backup.collection) {
-    if (entry.reverse_card_id != null) assertTokenPair(cachedCards.get(entry.card_id), cachedCards.get(entry.reverse_card_id), entry.list_type);
-  }
-  const locationIds = new Set(backup.locations.map(location => location.id));
-  const compartmentIds = new Set(backup.compartments.map(compartment => compartment.id));
-  const deckIds = new Set(backup.decks.map(deck => deck.id));
-  const entries = new Map(backup.collection.map(entry => [entry.id, entry]));
+  const validPreference = (card, inventory) => card.source_entry_id == null ||
+    (inventory === 'collection' && Number.isSafeInteger(card.source_entry_id) && card.source_entry_id !== 0);
   const revisions = backup.deck_revisions ?? [];
   if (!Array.isArray(revisions)) throw new Error('Invalid backup deck history');
+  const history = [];
   for (const revision of revisions) {
-    const snapshot = typeof revision.snapshot === 'string' ? JSON.parse(revision.snapshot) : null;
-    if (!deckIds.has(revision.deck_id) || !['baseline', 'save', 'restore'].includes(revision.kind)
+    let snapshot;
+    try { snapshot = typeof revision?.snapshot === 'string' ? JSON.parse(revision.snapshot) : null; }
+    catch { throw new Error('Invalid backup deck history'); }
+    if (!decks.has(revision?.deck_id) || !['baseline', 'save', 'restore'].includes(revision.kind)
         || typeof revision.created_at !== 'string' || !Number.isFinite(Date.parse(revision.created_at))
         || !snapshot || typeof snapshot.format !== 'string'
         || !Number.isSafeInteger(snapshot.target_size) || snapshot.target_size < 1
         || !['collection', 'arena', 'graveyard'].includes(snapshot.inventory_type)
         || !Array.isArray(snapshot.cards)
         || new Set(snapshot.cards.map(card => card?.card_id)).size !== snapshot.cards.length
-        || snapshot.cards.some(card => !card || !cardIds.has(card.card_id)
+        || snapshot.cards.some(card => !card || !cachedCards.has(card.card_id)
           || !Number.isSafeInteger(card.quantity) || card.quantity < 1
-          || (card.source_entry_id != null && (snapshot.inventory_type !== 'collection'
-            || !Number.isSafeInteger(card.source_entry_id) || card.source_entry_id === 0
-            || (entries.has(card.source_entry_id) && ![entries.get(card.source_entry_id).card_id, entries.get(card.source_entry_id).reverse_card_id].includes(card.card_id)))))
+          || !validPreference(card, snapshot.inventory_type))
         || (snapshot.commander_card_id !== null && (!/commander|edh|brawl/i.test(snapshot.format)
           || !snapshot.cards.some(card => card.card_id === snapshot.commander_card_id)))) {
       throw new Error('Invalid backup deck history');
     }
+    history.push({ ...revision, snapshot });
+  }
+  const deckCards = new Map();
+  for (const card of backup.deck_cards) {
+    const deck = decks.get(card.deck_id);
+    if (!deck || !cachedCards.has(card.card_id)) throw new Error('Invalid backup references');
+    if (!validPreference(card, deck.inventory_type ?? 'collection')) throw new Error('Invalid backup deck sources');
+    if (!deckCards.has(deck.id)) deckCards.set(deck.id, new Map());
+    deckCards.get(deck.id).set(card.card_id, card.quantity);
   }
   const allocations = backup.deck_card_allocations ?? [];
-  if (!Array.isArray(allocations)
-      || backup.deck_cards.some(card => card.source_entry_id != null && (
-        !Number.isSafeInteger(card.source_entry_id) || card.source_entry_id === 0
-        || (entries.has(card.source_entry_id) && ![entries.get(card.source_entry_id).card_id, entries.get(card.source_entry_id).reverse_card_id].includes(card.card_id))
-        || (backup.decks.find(deck => deck.id === card.deck_id)?.inventory_type ?? 'collection') !== 'collection'))
-      || allocations.some(source => !source || !Number.isSafeInteger(source.entry_id) || source.entry_id === 0
+  if (!Array.isArray(allocations)) throw new Error('Invalid backup deck sources');
+  for (const source of allocations) {
+    const entry = entries.get(source?.entry_id);
+    if (!source || !Number.isSafeInteger(source.entry_id) || source.entry_id === 0
         || !validImportQuantity(source.quantity)
-        || (backup.decks.find(deck => deck.id === source.deck_id)?.inventory_type ?? 'collection') !== 'collection'
-        || !backup.deck_cards.some(card => card.deck_id === source.deck_id && card.card_id === source.card_id)
-        || (entries.has(source.entry_id) && ![entries.get(source.entry_id).card_id, entries.get(source.entry_id).reverse_card_id].includes(source.card_id)))) {
-    throw new Error('Invalid backup deck sources');
+        || (decks.get(source.deck_id)?.inventory_type ?? 'collection') !== 'collection'
+        || !deckCards.get(source.deck_id)?.has(source.card_id)
+        || (entry && source.card_id !== entry.card_id && source.card_id !== entry.reverse_card_id)) {
+      throw new Error('Invalid backup deck sources');
+    }
   }
-  if (
-    backup.card_cache.some(card => !card.id || !card.name)
-    || backup.locations.some(location => !location.id || !location.name || !location.type || !['collection', 'graveyard'].includes(location.inventory_type ?? 'collection'))
-    || backup.compartments.some(compartment => !compartment.id || !locationIds.has(compartment.location_id))
-    || backup.compartment_assignments.some(assignment => !compartmentIds.has(assignment.compartment_id))
-    || backup.collection.some(card => !cardIds.has(card.card_id) || (card.location_id != null && !locationIds.has(card.location_id)) || (card.compartment_id != null && !compartmentIds.has(card.compartment_id)))
-    || backup.deck_cards.some(card => !cardIds.has(card.card_id) || !deckIds.has(card.deck_id))
+  if (backup.card_cache.some(card => !card.id || !card.name)
+    || backup.locations.some(location => !location.name || !location.type || !['collection', 'graveyard'].includes(location.inventory_type ?? 'collection'))
+    || backup.compartments.some(compartment => !locations.has(compartment.location_id))
+    || backup.compartment_assignments.some(assignment => !compartments.has(assignment?.compartment_id))
     || backup.decks.some(deck => deck.commander_card_id != null && (
       typeof deck.commander_card_id !== 'string'
       || deck.game !== 'mtg'
       || !/commander|edh|brawl/i.test(deck.format)
-      || !backup.deck_cards.some(card => card.deck_id === deck.id && card.card_id === deck.commander_card_id && card.quantity > 0)
+      || !deckCards.get(deck.id)?.get(deck.commander_card_id)
     ))
   ) {
     throw new Error('Invalid backup references');
   }
-  const locations = new Map(backup.locations.map(location => [location.id, location]));
   for (const deck of backup.decks) {
     if (deck.container_id == null) continue;
     const location = locations.get(deck.container_id);
@@ -270,15 +264,19 @@ async function parseCompleteBackup(data) {
       throw new Error('Invalid backup deck container link');
     }
   }
-  const compartments = new Map(backup.compartments.map(compartment => [compartment.id, compartment]));
   for (const card of backup.collection) {
     const location = locations.get(card.location_id);
+    if (!cachedCards.has(card.card_id) || (card.location_id != null && !location)
+        || (card.compartment_id != null && !compartments.has(card.compartment_id))) {
+      throw new Error('Invalid backup references');
+    }
+    if (card.reverse_card_id != null) assertTokenPair(cachedCards.get(card.card_id), cachedCards.get(card.reverse_card_id), card.list_type);
     if (location) assertStorageInventory(location, card.list_type ?? 'collection');
     if (card.compartment_id != null && compartments.get(card.compartment_id).location_id !== card.location_id) {
       throw new Error('Invalid backup compartment placement');
     }
   }
-  return backup;
+  return { ...backup, deck_revisions: history };
 }
 
 async function restoreCompleteBackup(backup, userId) {
@@ -287,9 +285,11 @@ async function restoreCompleteBackup(backup, userId) {
   const compartmentIds = new Map();
   const deckIds = new Map();
   const entryIds = new Map();
-  // Deleted sources stay invalid even when restoring into a different database
-  // where their old positive ID could belong to somebody else's collection.
-  const restoredEntryId = id => entryIds.get(id) ?? -Math.abs(id);
+  // A deleted or reprinted preferred copy must not bind to a different card.
+  const restoredEntryId = (id, cardId) => {
+    const entry = entryIds.get(id);
+    return entry && (entry.card_id === cardId || entry.reverse_card_id === cardId) ? entry.id : -Math.abs(id);
+  };
 
   await db.withTransaction(async () => {
     const unsupported = await db.get(`
@@ -397,7 +397,7 @@ async function restoreCompleteBackup(backup, userId) {
         card.notes || '', card.grader || 'Raw', card.grade, card.cert_number, card.market_value,
         card.market_value_source, card.market_value_at, card.missing || 0, userId, card.last_verified_at ?? null, card.reverse_card_id ?? null, card.foil_treatment ?? null
       ]);
-      entryIds.set(card.id, result.lastID);
+      entryIds.set(card.id, { id: result.lastID, card_id: card.card_id, reverse_card_id: card.reverse_card_id });
     }
 
     for (const deck of backup.decks) {
@@ -418,20 +418,20 @@ async function restoreCompleteBackup(backup, userId) {
     for (const card of backup.deck_cards) {
       await db.run('INSERT INTO deck_cards (deck_id, card_id, quantity, checked_out, source_entry_id) VALUES (?, ?, ?, ?, ?)', [
         deckIds.get(card.deck_id), card.card_id, card.quantity, card.checked_out || 0,
-        card.source_entry_id == null ? null : restoredEntryId(card.source_entry_id)
+        card.source_entry_id == null ? null : restoredEntryId(card.source_entry_id, card.card_id)
       ]);
     }
-    for (const revision of backup.deck_revisions ?? []) {
-      const snapshot = JSON.parse(revision.snapshot);
+    for (const revision of backup.deck_revisions) {
+      const { snapshot } = revision;
       for (const card of snapshot.cards) {
-        if (card.source_entry_id != null) card.source_entry_id = restoredEntryId(card.source_entry_id);
+        if (card.source_entry_id != null) card.source_entry_id = restoredEntryId(card.source_entry_id, card.card_id);
       }
       await db.run('INSERT INTO deck_revisions (deck_id, created_at, kind, snapshot) VALUES (?, ?, ?, ?)',
         [deckIds.get(revision.deck_id), revision.created_at, revision.kind, JSON.stringify(snapshot)]);
     }
     for (const source of backup.deck_card_allocations ?? []) {
       await db.run(`INSERT INTO deck_card_allocations (deck_id, card_id, entry_id, quantity) VALUES (?, ?, ?, ?)`,
-        [deckIds.get(source.deck_id), source.card_id, restoredEntryId(source.entry_id), source.quantity]);
+        [deckIds.get(source.deck_id), source.card_id, restoredEntryId(source.entry_id, source.card_id), source.quantity]);
     }
     await freezeSources(await checkedOutSources(userId));
   });
@@ -528,19 +528,10 @@ router.get('/export', async (req, res) => {
       WHERE c.user_id = ?
     `;
     const raw = await db.all(query, [req.user.id]);
-    // market_price used to be cc.price_trend flat, which exported the wrong number
-    // for foils and slabs, which resolveCardPrice values consistently.
-    // price_trend is destructured OUT along with the per-printing columns: the CSV
-    // strategies read `item.price_trend || item.market_price`, so leaving it in
-    // would win over the resolved number and export the raw price anyway.
+    // CSV exporters must see the resolved per-copy price, not the raw trend.
     const rows = raw.map(({ price_trend, price_normal, price_holofoil, ...keep }) => ({
       ...keep,
       market_price: resolveCardPrice({ price_trend, price_normal, price_holofoil, ...keep }),
-      // The two sub-location columns the exporters read. They used to be selected
-      // straight off the collection table as sub_location_1/2 — columns db.js has
-      // DROPPED the table to remove, so every export answered
-      // "no such column: c.sub_location_1" and 500'd. Rebuilt from the compartment
-      // the card actually lives in, the same way the collection view labels it.
       sub_location_1: keep.compartment_idx == null
         ? ''
         : (keep.compartment_label || `${isBinderType(keep.location_type) ? 'Page' : 'Row'} ${keep.compartment_idx}`),
@@ -567,7 +558,7 @@ router.get('/export', async (req, res) => {
 
 router.post('/import/preview', (req, res) => {
   const { format = 'internal', data, mapping } = req.body;
-  if (!data) return res.status(400).json({ error: 'No import data provided' });
+  if (!data || typeof format !== 'string') return res.status(400).json({ error: 'Invalid import format or data' });
 
   if (format.toLowerCase() === 'manabox') {
     const items = parseManaboxText(data);
@@ -582,10 +573,12 @@ router.post('/import/preview', (req, res) => {
   }
 
   try {
-    const { headers, rows } = parseCsvRows(data);
-    const items = parseThirdPartyCSV(rows, csvFormat(headers, format), mapping);
+    const { headers, rows, lines } = parseCsvRows(data);
+    const previewMapping = req.body.suggestMapping === true && format === 'internal' && !mapping
+      ? suggestedCsvMapping(headers) : mapping;
+    const items = parseThirdPartyCSV(rows, csvFormat(headers, format), previewMapping);
     const errors = items.flatMap((item, index) => {
-      const row = index + 2;
+      const row = lines[index];
       return [
         ...(!item.name ? [`Row ${row}: Name is required.`] : []),
         ...(!validImportQuantity(item.quantity) ? [`Row ${row}: Quantity must be an integer from 1 to 2147483647.`] : [])
@@ -593,6 +586,7 @@ router.post('/import/preview', (req, res) => {
     });
     return res.json({
       headers,
+      ...(previewMapping !== mapping ? { mapping: previewMapping } : {}),
       cards: items.length,
       quantity: items.reduce((total, item) => total + (validImportQuantity(item.quantity) ? item.quantity : 0), 0),
       errors
@@ -602,13 +596,15 @@ router.post('/import/preview', (req, res) => {
   }
 });
 // Import endpoint
-router.post('/import', importLimiter, async (req, res) => {
-  const { format = 'internal', data, list_type = 'collection', mapping } = req.body;
-  if (req.body.game !== undefined && req.body.game !== 'mtg') {
+router.post('/import', importLimiter, (req, res) => handleImport(req, res, req.body));
+router.post('/import/backup', importLimiter, (req, res) => handleImport(req, res, { format: 'backup', data: req.body }));
+
+async function handleImport(req, res, { format = 'internal', data, list_type = 'collection', mapping, game }) {
+  if (game !== undefined && game !== 'mtg') {
     return res.status(400).json({ error: 'Unsupported game' });
   }
-  if (!data) {
-    return res.status(400).json({ error: 'No data provided' });
+  if (!data || typeof format !== 'string') {
+    return res.status(400).json({ error: 'Invalid import format or data' });
   }
 
   const streaming = req.accepts(['application/json', 'application/x-ndjson']) === 'application/x-ndjson';
@@ -776,6 +772,10 @@ router.post('/import', importLimiter, async (req, res) => {
         }
         const game = idGame;
         if (!cached) {
+          const types = parseJsonInput(item.types ?? []);
+          if (!Array.isArray(types) || types.some(type => typeof type !== 'string')) {
+            throw Object.assign(new Error('Invalid card types'), { status: 400 });
+          }
           await db.run(
             `INSERT OR IGNORE INTO card_cache 
              (id, name, supertype, subtypes, types, rarity, set_id, set_name, number, image_url, price_trend, game)
@@ -785,7 +785,7 @@ router.post('/import', importLimiter, async (req, res) => {
               item.name || 'Imported Card',
               item.supertype || 'Card',
               '[]',
-              JSON.stringify(item.types || []),
+              JSON.stringify(types),
               item.rarity || 'Common',
               item.set_code || item.set_id || '',
               item.set_name || item.set_code || 'Imported Set',
@@ -847,7 +847,7 @@ router.post('/import', importLimiter, async (req, res) => {
       message: streamStarted || status >= 500 ? undefined : error.message
     });
   }
-});
+}
 
 // Storage reassignment preserves deck checkout state and owned copy counts.
 async function movableContainerEntries(userId, cardId, printing, locationId) {
@@ -986,6 +986,20 @@ router.post('/import-container', async (req, res) => {
     let locationId;
     let count = 0;
     await db.withTransaction(async () => {
+      const moves = [];
+      for (const item of byCardId.values()) {
+        let remaining = item.requested;
+        // A NULL destination excludes all filed rows (id != NULL is never true).
+        const entries = await movableContainerEntries(req.user.id, item.card_id, item.printing, null);
+        for (const entry of entries) {
+          entry.available = Math.min(entry.available, remaining);
+          moves.push(entry);
+          count += entry.available;
+          assertMoveCount(count);
+          remaining -= entry.available;
+          if (!remaining) break;
+        }
+      }
       const location = await db.run(`
         INSERT INTO locations (name, type, sort_order, foil_sorting, rule_type, game, user_id)
         VALUES (?, 'Box', 'custom', 'normals_first', 'any', 'mtg', ?)
@@ -993,20 +1007,15 @@ router.post('/import-container', async (req, res) => {
       locationId = location.lastID;
       const compartment = await db.run(
         `INSERT INTO compartments (location_id, idx, capacity) VALUES (?, 1, ?)`,
-        [locationId, 1]
+        [locationId, Math.max(1, count)]
       );
 
-      for (const item of report) {
-        if (!item.card_id) continue;
-        const entries = await movableContainerEntries(req.user.id, item.card_id, item.printing, locationId);
-        await moveContainerCopies(req.user.id, locationId, compartment.lastID,
-          entries.filter(entry => entry.location_id === null), item.requested);
+      await moveContainerCopies(req.user.id, locationId, compartment.lastID, moves, count);
+      for (const item of byCardId.values()) {
         Object.assign(item, await containerItemReport(
           req.user.id, item.card_id, item.printing, item.requested, locationId
         ));
       }
-      count = report.reduce((total, item) => total + item.moved, 0);
-      await db.run(`UPDATE compartments SET capacity = ? WHERE id = ?`, [Math.max(1, count), compartment.lastID]);
     });
 
     const missing = requested - count;
@@ -1016,8 +1025,8 @@ router.post('/import-container', async (req, res) => {
       message: `Created ${containerName} with ${count} cards.${skipped}`
     });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Failed to import container' });
+    if (!error.status) console.error(error);
+    res.status(error.status || 500).json({ error: error.status ? error.message : 'Failed to import container' });
   }
 });
 

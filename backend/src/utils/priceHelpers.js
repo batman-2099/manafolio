@@ -10,6 +10,14 @@ function parseSqliteUtc(str) {
   return /Z$|[+-]\d\d:\d\d$/.test(str) ? new Date(str) : new Date(str.replace(' ', 'T') + 'Z');
 }
 
+// SQL equivalent of resolveCardPrice for collection c JOIN card_cache cc.
+const CARD_PRICE_SQL = `CASE
+  WHEN c.market_value > 0 THEN c.market_value
+  WHEN c.printing = 'Holofoil' AND cc.price_holofoil > 0 THEN cc.price_holofoil
+  WHEN c.printing = 'Normal' AND cc.price_normal > 0 THEN cc.price_normal
+  ELSE cc.price_trend
+END`;
+
 function resolveCardPrice(card) {
   if (!card) return 0;
   // A manual value on an owned copy overrides the raw provider price.
@@ -38,19 +46,6 @@ function parseCardRow(row) {
     ...(Object.hasOwn(row, 'promo_types') ? { promo_types: JSON.parse(row.promo_types || 'null') } : {}),
   };
 }
-
-// position orders cards WITHIN a single compartment (a binder page, a box
-// row) — see compartmentSort.js for how a card's compartment+position is
-// chosen in the first place.
-async function rebalanceCompartmentPositions(db, compartmentId, userId) {
-  if (!compartmentId) return;
-  const cards = await db.all(`SELECT id FROM collection WHERE compartment_id = ? AND user_id = ? ORDER BY position ASC, id ASC`, [compartmentId, userId]);
-  for (let i = 0; i < cards.length; i++) {
-    const cleanPos = (i + 1) * 1000;
-    await db.run(`UPDATE collection SET position = ? WHERE id = ? AND user_id = ?`, [cleanPos, cards[i].id, userId]);
-  }
-}
-
 
 // Record a price point, but only when it actually moved. The price sweep runs
 // on every boot and nodemon reboots on every code edit, so the unguarded insert
@@ -145,7 +140,7 @@ module.exports = {
   priceRefreshDays,
   DEFAULT_PRICE_REFRESH_DAYS,
   resolveCardPrice,
+  CARD_PRICE_SQL,
   parseCardRow,
-  rebalanceCompartmentPositions,
   recordPrice
 };

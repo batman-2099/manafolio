@@ -485,6 +485,22 @@ async function testContainerImport() {
       assert.strictEqual((await move(reservedPayload)).statusCode, 200);
       assert.deepStrictEqual(await reservationState(), reservedAfter, 'retries do not reassign reservations');
     }
+
+    const sparse = await request('Sparse append', '1 Fourth (TST) 4');
+    const target = sparse.body.id;
+    const slot = await db.get('SELECT id FROM compartments WHERE location_id = ?', [target]);
+    const wide = (await add('other', 3, 'Normal', target)).lastID;
+    await db.run('UPDATE collection SET compartment_id = ?, position = 5000 WHERE id = ?', [slot.id, wide]);
+    await add('4', 1, 'Normal', stored);
+    assert.strictEqual((await move({ location_id: target, card_id: 'mtg-4', printing: 'Normal', requested: 1 })).statusCode, 200);
+    assert.deepStrictEqual(await db.all('SELECT position FROM collection WHERE location_id = ? ORDER BY position', [target]),
+      [{ position: 5000 }, { position: 8000 }], 'append past the entire occupied range without closing gaps');
+    await add('1', 6000);
+    await add('2', 6000);
+    const beforeLimit = await snapshot();
+    assert.strictEqual((await request('Oversized', '6000 First (TST) 1\n6000 Second (TST) 2')).statusCode, 400);
+    assert.deepStrictEqual(await snapshot(), beforeLimit, 'aggregate expansion is bounded before any splits');
+    assert.strictEqual(await db.get("SELECT id FROM locations WHERE name = 'Oversized'"), undefined);
   } finally {
     scryfallApi.bulkFetchByIdentifier = originalBulkFetch;
     await new Promise((resolve, reject) => db.dbConnection.close(error => error ? reject(error) : resolve()));

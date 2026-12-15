@@ -27,14 +27,16 @@ function absent(message) {
 const norm = (set) => (set || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const langOf = (lang) => languages.toCode(lang);
 
-// Scryfall's /sets list, memoised. These three were used below but never
-// declared, so line one of getScryfallSets threw ReferenceError on EVERY call:
-// the family lookups (getMtgChildSets, getMtgChildSetMap) propagated it, and
-// mtgSetFamilyQuery/listAllSets swallowed it and quietly fell back to "no
-// children" — which is why a set-scoped MTG build indexed the parent set only.
+// The weekly set refresh and the builder share the last usable /sets snapshot.
 const SCRYFALL_SETS_TTL_MS = 6 * 60 * 60 * 1000;
 let scryfallSetsCache = null;
 let scryfallSetsCacheAt = 0;
+
+function rememberScryfallSets(sets) {
+  if (!Array.isArray(sets) || !sets.length) throw new Error('Scryfall returned no sets');
+  scryfallSetsCache = sets;
+  scryfallSetsCacheAt = Date.now();
+}
 
 async function getScryfallSets() {
   if (scryfallSetsCache && (Date.now() - scryfallSetsCacheAt < SCRYFALL_SETS_TTL_MS)) {
@@ -43,9 +45,7 @@ async function getScryfallSets() {
   const scryfallApi = require('./scryfallApi');
   try {
     const r = await scryfallApi.scryGetRetried('https://api.scryfall.com/sets');
-    if (!Array.isArray(r.data.data) || !r.data.data.length) throw new Error('Scryfall returned no sets');
-    scryfallSetsCache = r.data.data;
-    scryfallSetsCacheAt = Date.now();
+    rememberScryfallSets(r.data.data);
   } catch (e) {
     if (!scryfallSetsCache) throw e;
   }
@@ -74,12 +74,13 @@ async function getScanExclusions() {
 // Does this child set survive the user's scan exclusions? One definition, shared
 // by everything that folds children into their parent, so the family a build
 // indexes and the family the UI lists can never drift apart.
-function childAllowed(s, exclusions, excludeChildCodes = []) {
+function childAllowed(s, exclusions, excludeChildCodes) {
+  if (!s.parent_set_code || !s.code || s.digital) return false;
   if (exclusions.tokens && s.set_type === 'token') return false;
   if (exclusions.artCards && s.set_type === 'memorabilia') return false;
   if (exclusions.jumpstart && s.set_type === 'starter') return false;
   if (exclusions.promos && s.set_type === 'promo') return false;
-  return !excludeChildCodes.includes(s.code);
+  return !excludeChildCodes?.includes(s.code);
 }
 
 const childBrief = (s) => ({
@@ -100,7 +101,6 @@ async function getMtgChildSetMap() {
   const [sets, exclusions] = await Promise.all([getScryfallSets(), getScanExclusions()]);
   const map = new Map();
   for (const s of sets) {
-    if (!s.parent_set_code || s.digital) continue;
     if (!childAllowed(s, exclusions)) continue;
     const parent = norm(s.parent_set_code);
     const arr = map.get(parent);
@@ -121,9 +121,8 @@ async function mtgSetFamilyQuery(set, lang, { excludeChildCodes = [] } = {}) {
   const exclusions = await getScanExclusions();
   const data = await getScryfallSets();
   for (const s of data) {
-    if (s.parent_set_code && norm(s.parent_set_code) === code && !s.digital
-        && childAllowed(s, exclusions, excludeChildCodes)) {
-      codes.add(s.code);
+    if (childAllowed(s, exclusions, excludeChildCodes) && norm(s.parent_set_code) === code) {
+      codes.add(s.code.toLowerCase());
     }
   }
   const sets = [...codes].map(c => `set:${c}`).join(' or ');
@@ -131,7 +130,7 @@ async function mtgSetFamilyQuery(set, lang, { excludeChildCodes = [] } = {}) {
   // added by mtgSearchUrl below) — Scryfall has no lang parameter.
   const scryLang = languages.resolve(lang).scryfall;
   const langTerm = scryLang === 'en' ? '' : ` lang:${scryLang}`;
-  return `(${sets}) include:extras unique:prints -is:digital${langTerm}`;
+  return { codes, query: `(${sets}) include:extras unique:prints -is:digital${langTerm}` };
 }
 
 // Search URL for a set family in one language. English omits
@@ -139,6 +138,22 @@ async function mtgSetFamilyQuery(set, lang, { excludeChildCodes = [] } = {}) {
 function mtgSearchUrl(query, lang, extra = '') {
   const multilingual = languages.resolve(lang).scryfall === 'en' ? '' : '&include_multilingual=true';
   return `https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}${extra}${multilingual}`;
+}
+
+const buildParent = s => s.code && !s.digital && !s.parent_set_code && s.card_count > 0;
+
+// Counts run on a polling request path: never fetch, even when the snapshot is stale.
+// Include only children that a global build actually queries through a parent.
+async function cachedBuildSets() {
+  const sets = scryfallSetsCache;
+  if (!sets) return null;
+  const exclusions = await getScanExclusions();
+  const eligible = sets.filter(buildParent);
+  const parents = new Set(eligible.map(s => norm(s.code)));
+  for (const s of sets) {
+    if (s.card_count > 0 && childAllowed(s, exclusions) && parents.has(norm(s.parent_set_code))) eligible.push(s);
+  }
+  return eligible;
 }
 
 // Every set worth building a global index from, as set codes in build order.
@@ -152,16 +167,14 @@ function mtgSearchUrl(query, lang, extra = '') {
 async function listAllSets(game, lang) {
   if (game !== 'mtg') throw new Error('Unsupported game');
   const sets = await getScryfallSets();
-  return sets
-    .filter(s => s.code && !s.digital && !s.parent_set_code && (s.card_count || 0) > 0)
-    .map(s => s.code);
+  return sets.filter(buildParent).map(s => s.code);
 }
 
 // MTG: page Scryfall for a set family in one language.
 // ponytail: keep raw cards once per scannable face; the catalog only needs the count.
-async function fetchMtgSet(set, lang, { excludeChildCodes = [] } = {}) {
+async function fetchMtgSet(query, lang) {
   const scryfallApi = require('./scryfallApi');
-  const url = mtgSearchUrl(await mtgSetFamilyQuery(set, lang, { excludeChildCodes }), lang, '&order=set');
+  const url = mtgSearchUrl(query, lang, '&order=set');
   const cards = [];
   let pages = 0;
   try {
@@ -177,7 +190,7 @@ async function fetchMtgSet(set, lang, { excludeChildCodes = [] } = {}) {
     }
   } catch (error) {
     if (!pages && error.response?.status === 404 && error.response?.data?.object === 'error'
-        && error.response.data.code === 'not_found') throw absent(`no cards for set ${set}`);
+        && error.response.data.code === 'not_found') return [];
     throw error;
   }
   return cards;
@@ -192,9 +205,28 @@ async function fetchMtgSet(set, lang, { excludeChildCodes = [] } = {}) {
 async function cacheSetCards(game, set, lang, { excludeChildCodes = [] } = {}) {
   if (game !== 'mtg') throw new Error('Unsupported game');
   const code = langOf(lang);
-  const cards = await fetchMtgSet(set, code, { excludeChildCodes });
-  if (cards.length === 0) throw absent(`no cards for set ${set}`);
-  await cacheFetchedCards(cards, code);
+  const { codes, query } = await mtgSetFamilyQuery(set, code, { excludeChildCodes });
+  const cards = await fetchMtgSet(query, code);
+  if (cards.length) await cacheFetchedCards(cards, code);
+
+  // One family response may contain the expansion but no tokens in this language.
+  // Record only queried members, and only after all pages and cache writes succeeded.
+  const db = require('./db');
+  const language = languages.toName(code);
+  const found = new Set();
+  for (const card of cards) found.add(card.set?.toLowerCase());
+  for (const member of codes) {
+    if (found.has(member)) {
+      await db.run(`DELETE FROM set_data_gaps WHERE game = ? AND language = ? AND set_id = ?`,
+        [game, language, member]);
+    } else {
+      await db.run(
+        `INSERT OR REPLACE INTO set_data_gaps (game, language, set_id, reason) VALUES (?, ?, ?, ?)`,
+        [game, language, member, `no cards for set ${member}`]
+      );
+    }
+  }
+  if (!cards.length) throw absent(`no cards for set ${set}`);
   return cards;
 }
 
@@ -208,5 +240,5 @@ async function cacheFetchedCards(cards, code) {
 }
 
 module.exports = {
-  listAllSets, cacheSetCards, getMtgChildSetMap,
+  listAllSets, cacheSetCards, getMtgChildSetMap, rememberScryfallSets, cachedBuildSets,
 };

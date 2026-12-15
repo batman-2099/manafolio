@@ -50,6 +50,11 @@ axios.Axios.prototype.get = async function(url, config) {
   const fullUrl = (this.defaults.baseURL || '') + url;
   
   if (fullUrl.includes('api.scryfall.com')) {
+    if (process.env.MOCK_SCRYFALL_HEADERS === 'true' && fullUrl.includes('/cards/search')) {
+      const { headers } = axios.mergeConfig(this.defaults, config || {});
+      const effective = axios.AxiosHeaders.concat(headers.common, headers.get, headers);
+      process.send({ scryfallUserAgent: effective.get('User-Agent') });
+    }
     // Simulate API delay if requested
     if (process.env.MOCK_SCRYFALL_DELAY === 'true') {
       await new Promise(resolve => setTimeout(resolve, 7000));

@@ -127,7 +127,19 @@ async function main() {
   assert.strictEqual(firstUser.role, 'admin', 'registration can never win first-owner bootstrap');
   assert.strictEqual((await (await fetch(`${base}/config`)).json()).setupRequired, false);
 
-  const registered = await post('register', { username: 'later-member', password });
+  const signup = { username: ' Later-Member ', password, role: 'admin' };
+  const sessions = await db.all('SELECT * FROM sessions ORDER BY token');
+  await db.run(`CREATE TRIGGER reject_signup AFTER INSERT ON sessions
+    BEGIN SELECT RAISE(FAIL, 'injected signup failure'); END`);
+  assert.strictEqual((await post('register', signup)).status, 500);
+  assert.strictEqual(await db.get("SELECT id FROM users WHERE username = 'later-member'"), undefined);
+  assert.deepStrictEqual(await db.all('SELECT * FROM sessions ORDER BY token'), sessions);
+  await db.run('DROP TRIGGER reject_signup');
+
+  const [registered, duplicate] = (await Promise.all([post('register', signup), post('register', signup)]))
+    .sort((a, b) => a.status - b.status);
+  assert.deepStrictEqual(duplicate, { status: 400, body: { error: 'Username is already taken' } });
+  assert.strictEqual(registered.body.user.username, 'later-member');
   assert.strictEqual(registered.status, 201, 'registration works after owner creation');
   assert.strictEqual(registered.body.user.role, 'member');
   assert.match(registered.body.token, /^[a-f0-9]{64}$/);

@@ -213,6 +213,23 @@ export async function runUiContainerRegressions() {
     await act(async () => {});
     assert(button('loc.createContainer'), 'the explicit Storage button returns to the same gallery state');
     cases.push('storage Back unwinds settings then workspace and matches the gallery button');
+    await click('loc.createContainer');
+    const importFile = host.querySelector('input[type="file"][accept*=".txt"]');
+    const originalToken = localStorage.getItem('manafolio_token');
+    const writesBeforeRead = requests.length;
+    try {
+      let release;
+      localStorage.setItem('manafolio_token', 'sample-session');
+      Object.defineProperty(importFile, 'files', { value: [{ name: 'sample.txt', text: () => new Promise(resolve => { release = resolve; }) }] });
+      await act(async () => { importFile.dispatchEvent(new Event('change', { bubbles: true })); });
+      localStorage.setItem('manafolio_token', 'replacement-session');
+      await act(async () => release('1 Sample (SET) 1'));
+      assert(requests.length === writesBeforeRead && !importFile.disabled,
+        'a container file read cannot mutate the replacement account');
+    } finally {
+      if (originalToken == null) localStorage.removeItem('manafolio_token');
+      else localStorage.setItem('manafolio_token', originalToken);
+    }
     await clear();
     locations[2] = { ...locations[2], total_cards: 2, occupied_slots: 4 };
     await act(async () => root.render(<LocationManager onUpdate={() => {}} showToast={() => {}} />));

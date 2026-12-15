@@ -19,7 +19,7 @@ async function request(method, route, token, body) {
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, credentialError: response.headers.get('X-Credential-Error'), body: await response.json() };
 }
 
 async function snapshot() {
@@ -75,6 +75,15 @@ async function main() {
   base = `http://127.0.0.1:${server.address().port}`;
 
   const initial = await snapshot();
+  for (const field of ['share_enabled', 'share_locations', 'regenerate_share_token']) {
+    for (const value of ['false', '0', 0, 1, null, [], {}]) {
+      const rejected = await request('PUT', '/settings', currentToken, {
+        share_enabled: true, share_locations: true, regenerate_share_token: true, psa_api_token: 'changed', [field]: value
+      });
+      assert.strictEqual(rejected.status, 400, `reject malformed ${field}`);
+      assert.deepStrictEqual(await snapshot(), initial, 'no partial settings changes or token rotation');
+    }
+  }
   const settings = await request('PUT', '/settings', currentToken, {
     share_enabled: true, share_locations: true, regenerate_share_token: true, psa_api_token: '  provider-token  '
   });
@@ -111,9 +120,11 @@ async function main() {
     assert.deepStrictEqual(await snapshot(), before, 'invalid new passwords change neither settings nor sessions');
   }
   for (const current_password of [undefined, null, true, 12345678, {}, [], ['original-password'], '', 'wrong-password']) {
-    assert.strictEqual((await request('PUT', '/settings', currentToken, {
+    const rejected = await request('PUT', '/settings', currentToken, {
       current_password, password: 'replacement-password', share_enabled: false
-    })).status, 401);
+    });
+    assert.strictEqual(rejected.status, 401);
+    assert.strictEqual(rejected.credentialError, '1');
     assert.deepStrictEqual(await snapshot(), before, 'incorrect or malformed current passwords change nothing');
   }
   assert.strictEqual((await request('PUT', '/settings', 'bnd_alice-test', {
@@ -179,6 +190,7 @@ async function main() {
     winnerState = await snapshot();
   });
   assert.strictEqual(revokedSession.status, 401, 'a request authenticated before revocation cannot change the password');
+  assert.strictEqual(revokedSession.credentialError, null);
   assert.deepStrictEqual(await snapshot(), winnerState, 'a revoked request cannot delete the surviving session');
   assert.strictEqual((await request('GET', '/me', concurrentLogin.body.token)).status, 401);
   assert.strictEqual((await request('GET', '/me', currentToken)).status, 200);
@@ -191,6 +203,7 @@ async function main() {
     winnerState = await snapshot();
   });
   assert.strictEqual(expiredSession.status, 401, 'session expiry is also rechecked inside the transaction');
+  assert.strictEqual(expiredSession.credentialError, null);
   assert.deepStrictEqual(await snapshot(), winnerState);
   assert.strictEqual((await request('GET', '/me', foreignToken)).status, 200);
 

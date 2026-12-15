@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const db = require('../db');
 const cardApi = require('../utils/cardApi');
 const { parseCardRow, recordPrice } = require('../utils/priceHelpers');
-const { deckCardSources, validateDeckSource, deckLocations, reserveDeckSources, deckMissingCards, checkedOutAllocation, checkedOutSources, freezeSources, planCardSources, moveContainerCopies, defaultCompartmentPlan } = require('../utils/collectionHelpers');
+const { deckCardSources, validateDeckSource, deckLocations, reserveDeckSources, deckMissingCards, checkedOutSources, freezeSources, planCardSources, moveContainerCopies, assertMoveCount, defaultCompartmentPlan } = require('../utils/collectionHelpers');
 const { validateDeckAddition } = require('../utils/deckRules');
 const { FORMATS } = require('../utils/aiDecks');
 const scryfallApi = require('../scryfallApi');
@@ -412,16 +412,9 @@ async function createDeckContainer(deck, userId, containerName, checkout = false
   const duplicate = await db.get(`SELECT id FROM locations WHERE name = ? AND user_id = ? AND inventory_type = ?`,
     [containerName, userId, deck.inventory_type]);
   if (duplicate) throw Object.assign(new Error('A container with this name already exists in this inventory'), { status: 400 });
-  // Freeze legacy fallback identities before filing changes their storage order.
-  await freezeSources(await checkedOutSources(userId));
   // Include this deck's reservations, including legacy and archived allocations.
-  const allocated = await checkedOutAllocation(userId);
-  const location = await db.run(`
-    INSERT INTO locations (name, type, sort_order, rule_type, game, inventory_type, user_id)
-    VALUES (?, 'Deck Box', 'custom', 'any', 'mtg', ?, ?)
-  `, [containerName, deck.inventory_type, userId]);
-  const compartment = await db.run(`INSERT INTO compartments (location_id, idx, capacity) VALUES (?, 1, ?)`,
-    [location.lastID, Math.max(defaultCompartmentPlan('Deck Box').capacity, requested)]);
+  const reservations = await checkedOutSources(userId);
+  const allocated = new Set(reservations.map(source => source.entry_id));
   const candidates = await db.all(`
     SELECT c.*, c.id AS entry_id, l.locked AS location_locked, cp.locked AS compartment_locked
     FROM collection c JOIN card_cache cc ON cc.id = c.card_id AND cc.game = 'mtg'
@@ -448,8 +441,16 @@ async function createDeckContainer(deck, userId, containerName, checkout = false
   }
   const moves = entries.map(entry => ({ ...entry,
     available: plans.reduce((sum, plan) => sum + (plan.get(entry.entry_id) || 0), 0) })).filter(entry => entry.available);
-  const movedRows = await moveContainerCopies(userId, location.lastID, compartment.lastID, moves,
-    moves.reduce((sum, entry) => sum + entry.available, 0));
+  const count = items.reduce((total, item) => total + item.moved, 0);
+  assertMoveCount(count);
+  await freezeSources(reservations);
+  const location = await db.run(`
+    INSERT INTO locations (name, type, sort_order, rule_type, game, inventory_type, user_id)
+    VALUES (?, 'Deck Box', 'custom', 'any', 'mtg', ?, ?)
+  `, [containerName, deck.inventory_type, userId]);
+  const compartment = await db.run(`INSERT INTO compartments (location_id, idx, capacity) VALUES (?, 1, ?)`,
+    [location.lastID, Math.max(defaultCompartmentPlan('Deck Box').capacity, requested)]);
+  const movedRows = await moveContainerCopies(userId, location.lastID, compartment.lastID, moves, count);
   if (checkout) {
     // Reserve the exact moved copies, not a fresh plan that could pick leftover stacks.
     const offsets = new Map();
@@ -473,7 +474,6 @@ async function createDeckContainer(deck, userId, containerName, checkout = false
     }
     await db.run('UPDATE decks SET container_id = ? WHERE id = ?', [location.lastID, deck.id]);
   }
-  const count = items.reduce((total, item) => total + item.moved, 0);
   return { id: location.lastID, name: containerName, inventory_type: deck.inventory_type,
     requested, count, missing: requested - count, items };
 }
@@ -575,7 +575,9 @@ router.get('/:id', async (req, res) => {
         cc.image_url,
         cc.image_url_back, cc.name_back,
         cc.price_trend,
-        (SELECT COALESCE(SUM(quantity), 0) FROM collection WHERE (card_id = cc.id OR reverse_card_id = cc.id) AND user_id = ? AND list_type = ?) AS owned_qty,
+        (SELECT COALESCE(SUM(quantity), 0) FROM collection WHERE (card_id = cc.id OR reverse_card_id = cc.id)
+          AND user_id = ? AND list_type = ? AND game = cc.game AND quantity > 0
+          AND (list_type <> 'collection' OR COALESCE(missing, 0) = 0)) AS owned_qty,
         0 AS locked_qty, NULL AS locked_decks
       FROM deck_cards dc
       JOIN card_cache cc ON dc.card_id = cc.id
@@ -584,7 +586,8 @@ router.get('/:id', async (req, res) => {
     const cards = await db.all(cardsQuery, [req.user.id, inventoryType, id]);
     if (inventoryType === 'collection') {
       const reservations = await checkedOutSources(req.user.id);
-      const entries = await db.all('SELECT id, card_id, reverse_card_id FROM collection WHERE user_id = ?', [req.user.id]);
+      const entries = await db.all(`SELECT id, card_id, reverse_card_id FROM collection WHERE user_id = ?
+        AND game = 'mtg' AND list_type = 'collection' AND quantity > 0 AND COALESCE(missing, 0) = 0`, [req.user.id]);
       const deckNames = new Map((await db.all('SELECT id, name FROM decks WHERE user_id = ?', [req.user.id])).map(row => [row.id, row.name]));
       for (const card of cards) {
         const matching = new Set(entries.filter(entry => entry.card_id === card.id || entry.reverse_card_id === card.id).map(entry => entry.id));

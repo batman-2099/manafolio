@@ -9,9 +9,12 @@ import { getPrintingBadgeLabel, getPrintingBadgeStyle } from '../utils/cardPrint
 import { useBackGuard } from '../utils/useBackGuard';
 import './LocationManager.css';
 
+const PAGE_SIZE = 48;
+
 export default function StocktakeDialog({ location, onClose, onApplied }) {
   const { t, locale } = useT();
   const [snapshot, setSnapshot] = useState(null);
+  const [page, setPage] = useState(1);
   const [pending, setPending] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -32,6 +35,7 @@ export default function StocktakeDialog({ location, onClose, onApplied }) {
         if (!response.ok) throw new Error(data.code || 'stocktake.loadError');
         if (controller.signal.aborted) return;
         setSnapshot(data);
+        setPage(1);
         setError(null);
       }).catch(err => {
         if (!controller.signal.aborted) setError({ message: err.message.startsWith('stocktake.') ? err.message : 'stocktake.loadError' });
@@ -79,6 +83,17 @@ export default function StocktakeDialog({ location, onClose, onApplied }) {
     }
   };
 
+  const copies = [];
+  const offset = (page - 1) * PAGE_SIZE;
+  let total = 0;
+  for (const entry of snapshot?.entries || []) {
+    const first = Math.max(0, offset - total);
+    const end = Math.min(entry.quantity, offset + PAGE_SIZE - total);
+    for (let copyIndex = first; copyIndex < end; copyIndex++) copies.push({ entry, copyIndex });
+    total += entry.quantity;
+  }
+  const pages = Math.ceil(total / PAGE_SIZE);
+
   return <Modal onClose={close} aria-labelledby="stocktake-title">
     <section ref={panel} className="glass-panel dialog-panel-spacing stocktake-panel">
       <div className="stocktake-heading">
@@ -93,8 +108,13 @@ export default function StocktakeDialog({ location, onClose, onApplied }) {
       </div>}
       <p className="stocktake-status" role="status">{pending ? t('stocktake.applying') : saved ? `${t(`stocktake.${saved.status}`)}: ${saved.name}` : ''}</p>
       {snapshot && !snapshot.entries.length && <p>{t('stocktake.empty')}</p>}
+      {pages > 1 && <div className="storage-dialog-actions">
+        <button type="button" className="btn btn-secondary" disabled={page === 1 || !!pending || loading} onClick={() => setPage(page - 1)}>{t('collection.previousPage')}</button>
+        <span role="status">{t('collection.pageCount', { page, count: pages })}</span>
+        <button type="button" className="btn btn-secondary" disabled={page === pages || !!pending || loading} onClick={() => setPage(page + 1)}>{t('collection.nextPage')}</button>
+      </div>}
       <ul className="stocktake-grid">
-        {snapshot?.entries.flatMap(entry => Array.from({ length: entry.quantity }, (_, copyIndex) => {
+        {copies.map(({ entry, copyIndex }) => {
           const key = `${entry.entry_id}:${copyIndex}`;
           const name = displayName(entry) || entry.card_id;
           const disabled = !!pending || loading || !!error;
@@ -121,7 +141,7 @@ export default function StocktakeDialog({ location, onClose, onApplied }) {
               </button>
             </div>
           </li>;
-        }))}
+        })}
       </ul>
     </section>
     {zoomCard && <CardImageZoom card={zoomCard} onClose={() => setZoomCard(null)} />}

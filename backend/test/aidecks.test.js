@@ -1136,6 +1136,16 @@ async function main() {
       [ids.forest, 6, 5, 0], [ids.bolt, 3, 3, 0], [ids.reprint, 1, 1, 0],
       [ids.locked, 3, 1, 3], [ids.missing, 0, 0, 2],
     ].sort(), 'only selected, owned, nonmissing copies count; missing-row allocation is globally capped');
+    const missingEntry = await db.get('SELECT id FROM collection WHERE user_id = 7 AND card_id = ? AND missing = 1', [ids.locked]);
+    await db.run('INSERT INTO deck_card_allocations (deck_id, card_id, entry_id, quantity) VALUES (?, ?, ?, 2)',
+      [containerCheckout.lastID, ids.locked, missingEntry.id]);
+    for (const list of ['collection', 'graveyard']) {
+      await db.run('UPDATE collection SET list_type = ?, missing = ? WHERE id = ?', [list, Number(list === 'collection'), missingEntry.id]);
+      const healthy = (await containerInventory('')).body.cards.find(card => card.id === ids.locked);
+      assert.deepStrictEqual([healthy.available_qty, healthy.locked_qty], [3, 0], 'an exact unavailable reservation cannot spend healthy copies');
+    }
+    await db.run("UPDATE collection SET list_type = 'collection', missing = 1 WHERE id = ?", [missingEntry.id]);
+    await db.run('DELETE FROM deck_card_allocations WHERE deck_id = ? AND card_id = ?', [containerCheckout.lastID, ids.locked]);
     const selectedB = await containerInventory(`&container_ids=${boxB}`);
     assert.deepStrictEqual(quantities(selectedB), [
       [ids.forest, 4, 0, 0], [ids.bolt, 2, 1, 0], [ids.island, 3, 3, 0],

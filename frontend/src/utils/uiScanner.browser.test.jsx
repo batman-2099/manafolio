@@ -27,6 +27,9 @@ export async function runUiScannerRegressions() {
   const token = { ...card, id: 'mtg-scanner-token', name: 'Scanner token', subtypes: ['Token'] };
   const reverse = { ...token, id: 'mtg-scanner-reverse', name: 'Reverse token', number: '2' };
   let matchedCard = card;
+  let conflict = false;
+  const toasts = [];
+  let search;
   let queuedDrafts = [];
   let commitFailure = false;
   let patchFailure = false;
@@ -150,9 +153,18 @@ export async function runUiScannerRegressions() {
       if (String(url).startsWith('/api/scan-sets?')) return response({ game: 'mtg', builtLangs: ['English'], local: true, sets: { tst: { cached: 1, embedded: 1 } } });
       if (url === '/api/scan-match') {
         scanRequests++;
+        if (conflict) {
+          const candidates = Array.from({ length: 8 }, (_, i) => ({
+            name: card.name, set: 'tst', number: String(i + 1), score: 0.99 - i / 10,
+            card: { ...card, id: `visual-${i}`, number: String(i + 1) },
+          }));
+          candidates.push({ name: 'OCR recovery', set: 'tst', number: '99', card: { ...card, id: 'ocr', name: 'OCR recovery', number: '99' } });
+          return response({ game: 'mtg', candidates, safety: { autoAddSafe: false, ocr: { status: 'conflict' } } });
+        }
         return response({ game: 'mtg', verified: true, candidates: [{ name: matchedCard.name, set: 'tst', number: '1', score: 0.99, inliers: 40, card: matchedCard }], safety: { autoAddSafe: true } });
       }
       if (String(url).includes('/printing?')) return new Promise(resolve => { printingReply = (body, status = 200) => resolve(response(body, status)); });
+      if (search && (url === '/api/search' || String(url).startsWith('/api/search?'))) return search(url, options);
       if (String(url).startsWith('/api/search?')) return response([token, reverse]);
       if (url === '/api/scan-drafts/commit') {
         const payload = JSON.parse(options.body);
@@ -181,7 +193,8 @@ export async function runUiScannerRegressions() {
       unexpected.push(String(url));
       throw new Error(`Unexpected fixture request: ${url}`);
     } });
-    await act(async () => root.render(<CameraScanner showToast={() => {}} onAddSuccess={() => {}} />));
+    const showToast = (message, kind) => toasts.push({ message, kind });
+    await act(async () => root.render(<CameraScanner showToast={showToast} onAddSuccess={() => {}} />));
     await click(button('Activate Camera'));
     assert(cameraCalls === 1 && button('Retry Camera'), 'permission failure must offer native retry');
     await click(button('Retry Camera'));
@@ -233,6 +246,18 @@ export async function runUiScannerRegressions() {
     }
     await present(drawer);
     assert(scanRequests === 2, 'opening a review must retain independent two-frame safety checks');
+    let query;
+    search = (url, options) => {
+      query = JSON.parse(options.body);
+      return response({}, 503);
+    };
+    await click(button(en['scan.changePrinting'], drawer()));
+    assert(query.name === card.name && query.prints === '1' && query.image && typeof query.cropped === 'boolean', 'printing lookup must rank by the captured image');
+    assert(toasts.at(-1).message === en['search.errRequest'] && toasts.at(-1).kind === 'error', 'failed printing lookup is not an empty search');
+    search = () => response([card]);
+    await click(button(en['scan.changePrinting'], drawer()));
+    assert(toasts.at(-1).message === en['scan.noOtherPrintings'] && toasts.at(-1).kind === 'status', 'a single printing keeps the original review open');
+    search = null;
     for (const [body, status] of [[{ error: 'Unavailable' }, 503], [{}, 200]]) {
       await change(language(), 'German');
       assert(language().matches(':disabled'), 'printing lookup must lock submission fields');
@@ -265,6 +290,25 @@ export async function runUiScannerRegressions() {
     await submit();
     assert(!drawer() && saved.at(-1).card_id === 'mtg-scanner-de' && saved.at(-1).language === 'German', 'retry must queue the matching localized printing and language');
     await click(host.querySelector('[role="switch"][aria-describedby="scan-auto-queue-hint"]'));
+    conflict = true;
+    const beforeConflict = saved.length;
+    const picker = () => host.querySelector('.scan-suggestions-modal');
+    await present(picker);
+    assert(!countdown() && saved.length === beforeConflict && picker().textContent.includes(en['scan.safety.ocr_conflict']), 'conflicting OCR must stay manual even with auto-queue enabled');
+    await click(picker().querySelector('.scan-suggestions-grid + button'));
+    const choices = () => [...picker().querySelectorAll('.tcg-card')];
+    assert(choices().at(-1).textContent.includes('OCR recovery') && choices().at(-1).textContent.includes('#99'), 'an exact OCR printing after eight visual matches must remain selectable');
+    const input = picker().querySelector('#scan-manual-search');
+    await change(input, '  Sample  ');
+    search = (url, options) => {
+      query = JSON.parse(options.body);
+      return response([{ ...reverse, score: 0.1 }, { ...token, score: 0.9 }]);
+    };
+    await act(async () => input.form.requestSubmit());
+    assert(query.q === 'Sample' && query.image && !query.prints && choices()[0].textContent.includes(token.name), 'manual image search sorts matches by score without requesting all printings');
+    await dismiss(picker().closest('dialog'));
+    conflict = false;
+    search = null;
     const trigger = host.querySelector('button[aria-label="Scan settings"]');
     trigger.focus();
     await present(countdown);
@@ -357,6 +401,26 @@ export async function runUiScannerRegressions() {
     const beforeRetryPatch = patched.length;
     await click(button(en['search.addToCollection']));
     assert(!prompt() && queuedDrafts.length === 0 && patched.length === beforeRetryPatch, 'commit retry neither repeats token decisions nor patches existing pairs');
+    await act(async () => root.render(<CameraScanner mode="price-check" showToast={showToast} />));
+    const priceInput = host.querySelector('#price-check-search');
+    await change(priceInput, 'Price check');
+    search = url => {
+      query = new URL(url, location.href).searchParams;
+      return response([card]);
+    };
+    await act(async () => priceInput.form.requestSubmit());
+    assert(query.get('q') === 'Price check' && query.get('scope') === 'internet', 'search without a scan uses a query string');
+    await click(choices()[0]);
+    let finishSearch, searchSignal;
+    search = (url, options) => new Promise(resolve => {
+      searchSignal = options.signal;
+      finishSearch = () => resolve(response([card, reverse]));
+    });
+    const priceDialog = host.querySelector('dialog[aria-labelledby="price-check-result-title"]');
+    await click(button(en['scan.changePrinting'], priceDialog));
+    await dismiss(priceDialog);
+    await act(async () => finishSearch());
+    assert(searchSignal.aborted && !picker(), 'closing price review aborts printing search and stale results cannot reopen it');
     await act(async () => root.render(<CardEntryFields quantity="251" purchasePrice={0} condition="Near Mint" printing="Normal" language="English" game="mtg" onQuantity={() => {}} onPurchasePrice={() => {}} onCondition={() => {}} onPrinting={() => {}} onLanguage={() => {}} />));
     assert(quantity().max === '' && quantity().checkValidity(), 'non-scanner collection fields must not inherit the scan-only cap');
     assert(stopped === 1 && unexpected.length === 0, `camera tracks must stop and all network must stay in the fixture: stopped=${stopped}, requests=${unexpected.join(', ')}`);

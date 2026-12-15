@@ -31,6 +31,8 @@ export async function runDeckCardMoveRegressions() {
     { id: 14, name: 'Graveyard box', game: 'mtg', inventory_type: 'graveyard' },
   ];
   const requests = [];
+  let detailFailure = false;
+  let detailRequests = 0;
   let locationRequests = 0;
   let locationFailure = false;
   let holdLocations = false;
@@ -49,13 +51,25 @@ export async function runDeckCardMoveRegressions() {
       requests.push({ url, method: options.method, body });
       const finish = status => {
         if (status >= 400) return response({ error: 'Movement fixture failure' }, status);
-        if (url === '/api/decks/7/editor') deck = { ...deck, ...body, cards: body.cards.map(row => ({ ...[card, second].find(item => item.id === row.card_id), ...row, id: row.card_id, source_entry_id: body.card_moves ? 900 : row.source_entry_id })), total_cards: body.cards.reduce((sum, row) => sum + row.quantity, 0) };
+        if (options.method === 'PUT') deck = { ...deck, ...body, cards: body.cards.map(row => ({ ...[card, second].find(item => item.id === row.card_id), ...row, id: row.card_id, source_entry_id: body.card_moves ? 900 : row.source_entry_id })), total_cards: body.cards.reduce((sum, row) => sum + row.quantity, 0) };
         return response({ id: 7, message: 'Saved' });
       };
       return holdSave ? new Promise(resolve => { settleSave = status => resolve(finish(status)); }) : finish(200);
     }
     if (url === '/api/decks') return response([deck]);
-    if (url === '/api/decks/7') return response(deck);
+    if (url === '/api/decks/7') {
+      detailRequests++;
+      return detailFailure ? response({}, 503) : response(deck);
+    }
+    if (url === '/api/decks/7/revisions') return response({
+      cards: [second],
+      revisions: [{ id: 8, kind: 'baseline', created_at: '2026-11-09T12:00:00Z', snapshot: { cards: [{ card_id: second.id, quantity: 2 }] } }],
+    });
+    if (url === '/api/decks/7/revisions/8/restore') {
+      requests.push({ url, method: options.method });
+      deck = { ...deck, cards: [second], total_cards: 2 };
+      return response({ message: 'Restored' });
+    }
     if (url === '/api/decks/7/locations') return response([]);
     if (String(url).endsWith('/sources')) return response({ sources: [{ entry_id: 22, location_name: 'Destination box', available: 4, quantity: 4 }] });
     if (String(url).startsWith('/api/locations')) {
@@ -87,6 +101,18 @@ export async function runDeckCardMoveRegressions() {
   const renderManual = async () => {
     await act(async () => { root.render(<I18nProvider><DeckBuilder key={++renderKey} showToast={() => {}} navigationGuardRef={guard} /></I18nProvider>); });
     await click([...host.querySelectorAll('button')].find(element => element.textContent.trim() === deck.name));
+  };
+  const retryDetails = async (notice, writes) => {
+    const before = detailRequests;
+    const alert = host.querySelector('[role="alert"]');
+    assert(alert?.textContent.includes(en[notice]) && alert.textContent.includes(en['deck.errLoadDetails']), 'the write succeeded; only the details refresh failed');
+    assert(!host.querySelector('#deck-notes, dialog') && !button('common.save') && !host.textContent.includes(en['deck.saveRetryHint']), 'stale draft and mutation controls are unavailable');
+    await click(button('common.retry'));
+    assert(!host.querySelector('#deck-notes') && !button('common.save'), 'another failed refresh cannot expose the stale editor');
+    detailFailure = false;
+    await click(button('common.retry'));
+    assert(detailRequests === before + 2 && requests.length === writes, 'retry repeats the details read only, never the committed write');
+    assert(button('common.save')?.disabled && guard.current(), 'a fresh editor opens with a clean baseline and allows navigation');
   };
   const renderAi = async source => {
     await act(async () => { root.render(<I18nProvider><AiDeckBuilder key={++renderKey} sourceDeck={source} onClose={() => {}} onSaved={() => { savedAi++; }} onPreview={() => {}} onOpenAiSettings={() => {}} /></I18nProvider>); });
@@ -124,9 +150,14 @@ export async function runDeckCardMoveRegressions() {
     await act(async () => settleSave(409));
     assert(dialog().textContent.includes('Movement fixture failure') && select.value === '11', 'failed save keeps dialog, destination and draft retryable');
     await click(button('deck.cardMoveSave'));
+    detailFailure = true;
     await act(async () => settleSave(200));
     assert(!dialog() && deck.cards[0].source_entry_id === 900, 'successful save refreshes moved deck sources');
     holdSave = false;
+    await retryDetails('aiDeck.saved', 2);
+    await click(host.querySelector(`button[aria-label="${en['deck.previewArt']}: ${card.name}"]`));
+    assert(host.querySelector('#deck-card-source').value === '900', 'the recovered editor uses the moved source from the server');
+    await click(button('common.close', host.querySelector('dialog')));
 
     const beforeAddLocations = locationRequests;
     await click(button('deck.increaseQty'));
@@ -166,6 +197,25 @@ export async function runDeckCardMoveRegressions() {
     await click(button('common.save'));
     assert(!dialog() && !requests.at(-1).body.card_moves, 'ordinary unlinked save bypasses prompt');
 
+    await click(button('history.title'));
+    detailFailure = true;
+    const beforeRestore = requests.length;
+    await click(button('history.restore'));
+    assert(requests.at(-1).method === 'POST', 'restore submits the selected revision');
+    await retryDetails('history.restored', beforeRestore + 1);
+    assert(host.textContent.includes(second.name) && !host.textContent.includes(card.name), 'retry opens the restored composition');
+
+    await click(button('aiDeck.improve'));
+    await act(async () => host.querySelector('#ai-conversation-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    detailFailure = true;
+    const beforeReplace = requests.length;
+    await click(button('aiDeck.saveCurrent'));
+    assert(requests.at(-1).url === '/api/ai-decks/7' && requests.at(-1).method === 'PUT', 'AI replaces the original deck');
+    await retryDetails('aiDeck.saved', beforeReplace + 1);
+    assert(host.textContent.includes('Improved fixture') && host.textContent.includes(card.name), 'retry opens the replacement, not the original deck');
+    await click(button('deck.backToDecks'));
+    assert(host.querySelector('.deck-gallery'), 'Back returns to the gallery after recovery');
+
     deck = structuredClone(originalDeck);
     await renderAi(deck);
     const beforeAi = requests.length;
@@ -190,11 +240,11 @@ export async function runDeckCardMoveRegressions() {
     assert(requests.at(-1).url === '/api/ai-decks/7' && requests.at(-1).body.card_moves.removed_location_id === 11 && requests.at(-1).body.card_moves.before_cards[0].quantity === 2, 'AI replacement uses identical movement contract and original baseline');
 
     generationCards = [{ card_id: card.id, quantity: 2 }];
-    await renderAi(deck);
+    await renderAi(originalDeck);
     await click(button('aiDeck.saveCurrent'));
     assert(!dialog() && !requests.at(-1).body.card_moves, 'unchanged AI card counts bypass prompt');
     generationCards = [{ card_id: second.id, quantity: 2 }];
-    await renderAi({ ...deck, container_id: null, container_name: null });
+    await renderAi({ ...originalDeck, container_id: null, container_name: null });
     await click(button('aiDeck.saveCurrent'));
     assert(!dialog() && !requests.at(-1).body.card_moves, 'older unlinked AI source data bypasses prompt');
     deck = structuredClone(originalDeck);

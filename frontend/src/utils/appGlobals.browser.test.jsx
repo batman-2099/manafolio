@@ -18,8 +18,8 @@ export async function runFetchAvailabilityRegressions() {
   try {
     await import('../App');
     localStorage.setItem('manafolio_token', 'session-one');
-    const request = async (result, reject = false) => {
-      const pending = window.fetch('/api/collection');
+    const request = async (result, reject = false, url = '/api/collection') => {
+      const pending = window.fetch(url);
       if (reject) respond.reject(result); else respond.resolve(result);
       try { return await pending; }
       catch (error) { assert(error === result, 'interceptor preserves the original rejection'); }
@@ -34,6 +34,13 @@ export async function runFetchAvailabilityRegressions() {
     assert(events.join() === 'manafolio_server_unavailable', 'server errors mark outage; client errors do not recover it');
     await request({ status: 200, ok: true });
     assert(events.at(-1) === 'manafolio_server_available', 'successful current-session API response recovers outage');
+    for (const url of ['/api/auth/settings', '/api/collection/cert/123']) {
+      events.length = 0;
+      const rejected = new Response(null, { status: 401, headers: { 'X-Credential-Error': '1' } });
+      assert(await request(rejected, false, url) === rejected && !events.length, 'credential rejection leaves the session active');
+      await request(new Response(null, { status: 401 }), false, url);
+      assert(events.join() === 'manafolio_logout', 'session expiry on the same endpoint still logs out');
+    }
     for (const result of [{ status: 200, ok: true }, { status: 503, ok: false }, { status: 401, ok: false }, new TypeError('Late failure')]) {
       events.length = 0;
       localStorage.setItem('manafolio_token', 'session-one');

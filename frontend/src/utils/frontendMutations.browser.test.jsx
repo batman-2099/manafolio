@@ -1,5 +1,6 @@
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import en from '../locales/en.json';
 import CardInspectorModal from '../components/CardInspectorModal';
 import AddToDeckSelect from '../components/AddToDeckSelect';
 import PackPriceSplitter from '../components/PackPriceSplitter';
@@ -175,8 +176,33 @@ export async function runFrontendMutationRegressions() {
     };
     await inspectorCase(card, () => changeValue(host.querySelector('#inspector-notes'), 'Keep placement'), payload => {
       assert(payload.notes === 'Keep placement', 'notes draft must be submitted');
+      assert(!('reverse_card_id' in payload), 'a partial card projection must not clear an unknown reverse');
       assert(!('location_id' in payload) && !('compartment_id' in payload) && !('quantity' in payload), 'metadata-only save must not move filed/locked copy or touch unchanged quantity');
     });
+    const paired = { ...card, subtypes: ['Token'], reverse_card_id: 'mtg-back', reverse_name: 'Soldier' };
+    await inspectorCase(paired, () => changeValue(host.querySelector('#inspector-notes'), 'Paired'), payload => {
+      assert(!('reverse_card_id' in payload), 'an unchanged pair must not be rewritten');
+    });
+    await inspectorCase(paired, () => changeValue(host.querySelector('select[id$="-choice"]'), ''), payload => {
+      assert(payload.reverse_card_id === null, 'choosing no reverse explicitly removes the pairing');
+    });
+    const grader = () => host.querySelector('select[id$="-grader"]');
+    const grade = () => host.querySelector('select[id$="-grade"]');
+    const cert = () => host.querySelector('input[id$="-cert-number"]');
+    await inspectorCase(card, async () => {
+      await changeValue(grader(), 'BGS');
+      await changeValue(grade(), '9.5');
+      await changeValue(cert(), ' 0123 ');
+    }, payload => assert(payload.grader === 'BGS' && payload.grade === 9.5 && payload.cert_number === '0123', 'inspector saves grading and trimmed certificate'));
+    await inspectorCase({ ...card, grader: 'PSA', grade: 9, cert_number: '456' }, async () => {
+      await changeValue(grader(), 'Raw');
+      const click = async label => act(async () => [...host.querySelectorAll('button')].find(button => button.textContent.trim() === label).click());
+      await click(en['common.cancel']);
+      await click(en['inspector.editCard']);
+      assert(grader().value === 'PSA' && grade().value === '9' && cert().value === '456', 'cancel restores the original grading draft');
+      await changeValue(grader(), 'Raw');
+      assert(grade().disabled && !grade().value && cert().disabled && !cert().value, 'Raw clears and disables grading details');
+    }, payload => assert(payload.grader === 'Raw' && payload.grade === null && payload.cert_number === null, 'cracking a slab clears both fields'));
     for (const option of getPrintings()) {
       await inspectorCase(card, () => changeValue(host.querySelector('select[id$="-printing"]'), option.value), payload => {
         const expected = decodePrinting(option.value);
@@ -261,7 +287,7 @@ export async function runFrontendMutationRegressions() {
     } finally {
       trigger.remove();
     }
-    return { passed: true, cases: ['all static Printing options', 'foil filter matching', 'foil treatment payloads', 'saved foil selection', 'legacy foil metadata edit', 'bulk duplicate guard', 'pending selection ownership', 'failure retry', 'cancelled confirmation', 'shared price split', 'metadata placement', 'normalized unchanged location', 'intentional move', 'unassign', 'inventory change', 'aggregate choice gate', 'picker cancel and Escape', 'picker focus restoration', 'mixed-stack member draft', 'selected-entry payload', 'repeat absolute quantity save', 'single-member aggregate'] };
+    return { passed: true, cases: ['all static Printing options', 'foil filter matching', 'foil treatment payloads', 'saved foil selection', 'legacy foil metadata edit', 'bulk duplicate guard', 'pending selection ownership', 'failure retry', 'cancelled confirmation', 'shared price split', 'metadata placement', 'preserve and remove reverse', 'grading save and reset', 'normalized unchanged location', 'intentional move', 'unassign', 'inventory change', 'aggregate choice gate', 'picker cancel and Escape', 'picker focus restoration', 'mixed-stack member draft', 'selected-entry payload', 'repeat absolute quantity save', 'single-member aggregate'] };
   } finally {
     await act(async () => { root.unmount(); });
     host.remove();

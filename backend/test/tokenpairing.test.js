@@ -36,14 +36,15 @@ async function testTokenPairing() {
       assert.ok(cards.every(Boolean), 'CSV resolves only the explicit fixture printing IDs');
       return { data: { data: cards, not_found: [] } };
     };
-    const location = (await db.run(`INSERT INTO locations (name, type, user_id) VALUES ('Token binder', 'Binder', 1)`)).lastID;
-    await db.run(`INSERT INTO compartments (location_id, idx, capacity) VALUES (?, 1, 9)`, [location]);
+    const location = (await db.run(`INSERT INTO locations (name, type, sort_order, user_id) VALUES ('Token binder', 'Binder', 'custom', 1)`)).lastID;
+    const page = (await db.run(`INSERT INTO compartments (location_id, idx, capacity) VALUES (?, 1, 9)`, [location])).lastID;
     scryfall.getRelatedTokens = async () => [{ id: cardId(2), name: 'Soldier', image_url: null, source_cards: [] }];
     const app = express();
     app.use(express.json());
     app.use('/api/shared', require('../src/routes/shared'));
     app.use('/api', authenticateToken);
     app.use('/api', require('../src/routes/collection'));
+    app.use('/api', require('../src/routes/stats'));
     app.use('/api', require('../src/routes/importExport'));
     server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
     const base = `http://127.0.0.1:${server.address().port}/api`;
@@ -73,7 +74,19 @@ async function testTokenPairing() {
     assert.strictEqual(related.owned_qty, 2);
     assert.strictEqual(related.owned_entries[0].entry_id, added.id);
     assert.strictEqual(related.owned_entries[0].location_name, 'Token binder');
+    await request(`${entryUrl}/place`, 'POST', { compartment_id: page, slot: 8 });
+    const stats = await request('/stats');
+    for (const [entry] of [stats.topValuable, stats.recentAdditions]) {
+      assert.strictEqual(entry.entry_id, added.id);
+      for (const key of Object.keys(rows[0]).filter(key => key.startsWith('reverse_'))) {
+        assert.strictEqual(entry[key], rows[0][key], `dashboard projection must include ${key}`);
+      }
+      await request(entryUrl, 'PUT', { notes: 'Inspector note', reverse_card_id: entry.reverse_card_id });
+      const saved = (await request('/collection'))[0];
+      assert.deepStrictEqual([saved.notes, saved.reverse_card_id, saved.position], ['Inspector note', cardId(2), 8000]);
+    }
     await request(entryUrl, 'PUT', { reverse_card_id: cardId(3) });
+    assert.strictEqual((await request('/collection'))[0].position, 8000, 'a valid change of reverse keeps the fixed pocket');
     assert.strictEqual((await request('/collection'))[0].reverse_card_id, cardId(3), 'editing accepts a reverse from another set');
     await request(entryUrl, 'PUT', { reverse_card_id: cardId(2) });
     for (const fields of [

@@ -70,9 +70,9 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
   const [listType, setListType] = useState(card.list_type || 'collection');
   const [missing, setMissing] = useState(!!card.missing);
   const [notes, setNotes] = useState(card.notes || '');
-  const grader = card.grader || 'Raw';
-  const grade = card.grade == null ? '' : String(card.grade);
-  const certNumber = card.cert_number || '';
+  const [grader, setGrader] = useState(card.grader || 'Raw');
+  const [grade, setGrade] = useState(String(card.grade ?? ''));
+  const [certNumber, setCertNumber] = useState(card.cert_number || '');
   const [marketValue, setMarketValue] = useState(card.market_value == null ? '' : String(card.market_value));
   const [localizedCard, setLocalizedCard] = useState(null);
   const printingRequest = useRef(0);
@@ -221,6 +221,9 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
     setListType(card.list_type || 'collection');
     setMissing(!!card.missing);
     setNotes(card.notes || '');
+    setGrader(card.grader || 'Raw');
+    setGrade(String(card.grade ?? ''));
+    setCertNumber(card.cert_number || '');
     setMarketValue(card.market_value == null ? '' : String(card.market_value));
     setMutationError('');
     setStatus('');
@@ -235,6 +238,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
     e.preventDefault();
     if (!targetEntryId || !beginWrite()) return;
     const qNum = Math.max(1, parseInt(q, 10) || 1);
+    const reverseCardId = reverseCard?.id ?? null;
     try {
       const res = await fetch(`/api/collection/${targetEntryId}`, {
         method: 'PUT',
@@ -243,7 +247,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
           // Quantity and metadata always belong to this one stored entry.
           ...(qNum !== (card.quantity ?? 1) ? { quantity: qNum } : {}),
           condition,
-          reverse_card_id: reverseCard?.id || null,
+          ...(reverseCardId !== (card.reverse_card_id ?? null) ? { reverse_card_id: reverseCardId } : {}),
           ...decodePrinting(printing),
           language,
           purchase_price: parseFloat(purchasePrice) || 0,
@@ -670,6 +674,8 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
                 game={activeCard.game || activeCard.supertype}
                 quantity={q} purchasePrice={purchasePrice} condition={condition} printing={printing} language={language}
                 onQuantity={setQ} onPurchasePrice={setPurchasePrice} onCondition={setCondition} onPrinting={setPrinting} onLanguage={handleLanguageChange}
+                grader={grader} grade={grade} certNumber={certNumber}
+                onGrader={setGrader} onGrade={setGrade} onCertNumber={setCertNumber}
               />
 
               {/* What this copy is worth, when the card's market price is not it —

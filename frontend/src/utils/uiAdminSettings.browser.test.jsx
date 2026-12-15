@@ -11,7 +11,7 @@ export async function runUiAdminSettingsRegressions() {
   const assert = (value, message) => { if (!value) throw new Error(message); };
   const saved = { fetch: window.fetch, confirm: window.confirm, act: globalThis.IS_REACT_ACT_ENVIRONMENT,
     clipboard: Object.getOwnPropertyDescriptor(navigator, 'clipboard'), indexedDB: Object.getOwnPropertyDescriptor(window, 'indexedDB'),
-    locale: localStorage.getItem('manafolio_ui_lang'), state: history.state, url: location.href };
+    token: localStorage.getItem('manafolio_token'), locale: localStorage.getItem('manafolio_ui_lang'), state: history.state, url: location.href };
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -31,13 +31,19 @@ export async function runUiAdminSettingsRegressions() {
     localStorage.setItem('manafolio_ui_lang', 'en');
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     Object.defineProperty(window, 'indexedDB', { configurable: true, value: undefined });
-    window.confirm = () => true;
+    const imports = [];
+    let confirmations = 0;
+    window.confirm = () => { confirmations++; return true; };
     window.fetch = async (url, options = {}) => {
       url = String(url);
       if (url === '/api/locations' || url.startsWith('/api/export?') || url.endsWith('/download') || (url === '/api/admin/users/901' && options.method)) return defer(url);
       if (url === '/api/admin/users') return response([{ ...user, created_at: '2025-01-01', total_cards: 0 }]);
       if (url === '/api/admin/backups') return response({ backups: [{ file: 'fixture.db', size: 12, created_at: '2025-01-01' }] });
-      if (url === '/api/settings') return response({ public_base_url: 'https://fixture.invalid' });
+      if (url === '/api/settings') return response({ public_base_url: 'https://fixture.invalid', restore_limit_mb: 1 });
+      if (url.startsWith('/api/import')) {
+        imports.push([url, JSON.parse(options.body)]);
+        return response({ summary: { added: { cards: 2 }, failed: { cards: 1, items: [{ error: 'Invalid quantity' }] } } });
+      }
       if (url === '/api/settings/version') return response({ version: '1.2.3' });
       if (url === '/api/ai-decks/preferences') return response({ provider: 'chatgpt', model: 'keep' });
       if (url.startsWith('/api/ai-decks/account?')) return response({ connected: true });
@@ -71,6 +77,26 @@ export async function runUiAdminSettingsRegressions() {
     await click(button('common.retry'));
     await settle('/api/locations', [], 200);
     assert(host.textContent.includes(en['settings.containerLinksEmpty']), 'empty containers differ from failure');
+    const fileInput = host.querySelector('input[accept=".json,.csv,.txt"]');
+    const selectFile = async file => act(async () => {
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] });
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const backup = { format: 'manafolio-backup', version: 1, collection: [] };
+    const backupFile = { name: 'account.json', size: 1024, text: async () => JSON.stringify(backup) };
+    let finish;
+    localStorage.setItem('manafolio_token', 'fixture-one');
+    await selectFile({ ...backupFile, text: () => new Promise(resolve => { finish = resolve; }) });
+    localStorage.setItem('manafolio_token', 'fixture-two');
+    await act(async () => finish(JSON.stringify(backup)));
+    assert(!confirmations && !imports.length && !fileInput.disabled, 'a delayed import cannot continue in a different session');
+    await selectFile({ ...backupFile, size: 1024 * 1024 + 1 });
+    assert(!confirmations && !imports.length && host.textContent.includes('1 MiB'), 'oversize restore is rejected before confirmation');
+    await selectFile(backupFile);
+    assert(imports[0][0] === '/api/import/backup' && imports[0][1].format === backup.format, 'restore sends the original JSON document');
+    await selectFile({ name: 'sample.csv', text: async () => 'Name,Quantity\nSample,2' });
+    assert(host.textContent.includes(`${en['importSummary.addedCards']}: 2`) && host.textContent.includes(`${en['importSummary.failedCards']}: 1`)
+      && host.textContent.includes('Invalid quantity'), 'partial import shows successful and failed counts');
     const exportButton = button('settings.exportBackup');
     await click(exportButton, exportButton);
     assert(counts.get('/api/export?format=backup') === 1 && exportButton.disabled, 'same-tick export is locked');
@@ -110,6 +136,7 @@ export async function runUiAdminSettingsRegressions() {
     host.remove();
     window.fetch = saved.fetch;
     window.confirm = saved.confirm;
+    if (saved.token === null) localStorage.removeItem('manafolio_token'); else localStorage.setItem('manafolio_token', saved.token);
     if (saved.clipboard) Object.defineProperty(navigator, 'clipboard', saved.clipboard); else delete navigator.clipboard;
     if (saved.indexedDB) Object.defineProperty(window, 'indexedDB', saved.indexedDB); else delete window.indexedDB;
     if (saved.locale === null) localStorage.removeItem('manafolio_ui_lang'); else localStorage.setItem('manafolio_ui_lang', saved.locale);

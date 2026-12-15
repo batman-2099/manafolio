@@ -1298,6 +1298,8 @@ Commander selections round-trip for Commander/EDH, Brawl, and Historic Brawl dec
 
 ### Restore a backup into the signed-in account
 
+Complete restores accept up to 64 MiB by default. If a backup exceeds the limit, keep the file intact. Ask the administrator to allow enough memory, increase `BACKUP_RESTORE_LIMIT_MB` and any proxy upload limit, then restart the server. **Never split a complete backup:** each restore replaces the previous account data.
+
 **Destructive warning:** restoring a recognized complete backup replaces this account's cards, storage containers, and decks. It does not merge them, and there is no in-app undo. Create a fresh Complete Backup of the destination account first. Ensure you are signed in to the intended destination account.
 
 1. Keep the original backup unchanged in a safe location.

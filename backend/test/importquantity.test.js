@@ -37,6 +37,12 @@ async function request(body, route = '/import') {
     assert.strictEqual(result.body.summary.failed.copies, 0, 'invalid quantities cannot invent copy counts');
     assert.deepStrictEqual(await db.all("SELECT id FROM card_cache WHERE id LIKE 'mtg-invalid-%'"), []);
     const before = await db.all('SELECT * FROM collection ORDER BY id');
+    for (const route of ['/import', '/import/preview']) {
+      const malformed = await request({ data: 'Name,Quantity\r\n"First\ncard",2\r\n\r\nSecond' }, route);
+      assert.strictEqual(malformed.statusCode, 400);
+      assert.match(malformed.body.error, /Row 5:/, 'line numbers include embedded newlines and blank lines');
+      assert.deepStrictEqual(await db.all('SELECT * FROM collection ORDER BY id'), before);
+    }
     for (const format of ['internal', 'arena', 'tcgplayer', 'dragonshield', 'manabox', 'custom']) {
       const data = 'Name,Quantity,Count\nBolt,0,0\nBolt,-1,-1\nBolt,1.5,1.5\nBolt,2junk,2junk\nBolt,Infinity,Infinity\nBolt,2147483648,2147483648';
       const body = { format, data, ...(format === 'custom' ? { mapping: { name: 'Name', quantity: 'Count' } } : {}) };
@@ -94,6 +100,30 @@ async function request(body, route = '/import') {
     for (const route of ['/import', '/import/preview']) {
       assert.strictEqual((await request({ data: 'Name,Quantity\n"Unclosed,2' }, route)).statusCode, 400);
     }
+    const invalidTypes = await request({ format: 'json', data: [{ card_id: 'mtg-invalid-types', types: '[1]' }] });
+    assert.strictEqual(invalidTypes.statusCode, 400);
+    assert.strictEqual(await db.get("SELECT id FROM card_cache WHERE id = 'mtg-invalid-types'"), undefined);
+
+    const exported = { setHeader() {}, json(value) { this.body = value; } };
+    const exportCards = router.stack.find(layer => layer.route?.path === '/export').route.stack[0].handle;
+    await db.run(`UPDATE card_cache SET types = '["Creature"]' WHERE id = 'mtg-omitted'`);
+    await exportCards({ user: { id: 1 }, query: { format: 'json' } }, exported);
+    await db.run('DELETE FROM collection');
+    await db.run('DELETE FROM card_cache');
+    const restored = await request({ format: 'json', data: exported.body });
+    assert.strictEqual(restored.statusCode, 200);
+    const stats = require('../src/routes/stats').stack.find(layer => layer.route?.path === '/stats').route.stack.at(-1).handle;
+    const summary = { status(code) { throw new Error(`Stats failed: ${code}`); }, json(body) { this.body = body; } };
+    await stats({ user: { id: 1 }, query: {} }, summary);
+    assert.strictEqual(summary.body.summary.uniqueCards, 5);
+    await db.run("UPDATE users SET share_enabled = 1, share_token = 'sample-share' WHERE id = 1");
+    const shared = require('../src/routes/shared').stack.find(layer => layer.route?.path === '/:share_token').route.stack.at(-1).handle;
+    await shared({ params: { share_token: 'sample-share' }, query: {} }, summary);
+    assert.strictEqual(summary.body.stats.summary.uniqueCards, 5, 'public statistics count the same printings, not repeated rows');
+    assert.ok(summary.body.stats.types.some(type => type.name === 'Creature' && type.value === 1));
+    await exportCards({ user: { id: 1 }, query: { format: 'backup' } }, exported);
+    assert.deepStrictEqual(JSON.parse(exported.body.card_cache.find(row => row.id === 'mtg-omitted').types), ['Creature']);
+    assert.strictEqual((await request({ format: 'backup', data: exported.body })).statusCode, 200);
   } finally {
     scryfall.bulkFetchByIdentifier = bulkFetch;
     await new Promise(resolve => db.dbConnection.close(resolve));

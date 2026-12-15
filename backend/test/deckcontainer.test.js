@@ -94,6 +94,25 @@ async function run() {
     assert.ok((await db.get('SELECT capacity FROM compartments WHERE location_id = ?', [created.body.id])).capacity >= 3);
     for (const table of ['decks', 'deck_cards', 'deck_card_allocations']) assert.deepStrictEqual((await snapshot())[table], before[table]);
 
+    for (const [type, stacking] of [['Box', 0], ['Box', 1], ['Binder', 0], ['Toploader Binder', 1]]) {
+      const label = `${type} stacking ${stacking}`;
+      const origin = await box(label, { type, allow_stacking: stacking, sort_order: 'custom' });
+      const start = type === 'Box' ? 1000 : 4000;
+      const first = await copy('stack', 3, { ...origin, position: start });
+      const twin = stacking && await copy('stack', 1, { ...origin, position: start });
+      const next = await copy('stack', 1, { ...origin, position: type === 'Box' ? (stacking ? 2000 : 4000) : 9000, printing: 'Holofoil' });
+      const id = await deck(label, [['stack', 1, first]]);
+      const filed = await request(id, `Filed ${label}`);
+      assert.strictEqual(filed.status, 201);
+      assert.deepStrictEqual(await db.all('SELECT id, quantity, position FROM collection WHERE location_id = ? ORDER BY id', [origin.location_id]), [
+        { id: first, quantity: 2, position: start },
+        ...(stacking ? [{ id: twin, quantity: 1, position: start }] : []),
+        { id: next, quantity: 1, position: type === 'Box' ? (stacking ? 2000 : 3000) : 9000 },
+      ], label);
+      assert.deepStrictEqual(await db.all('SELECT card_id, quantity, position FROM collection WHERE location_id = ?', [filed.body.id]),
+        [{ card_id: 'stack', quantity: 1, position: 1000 }]);
+    }
+
     const preferredSource = await box('Preferred');
     const lead = await copy('preferred', 1, preferredSource);
     const sibling = await copy('preferred', 1, preferredSource);
@@ -355,6 +374,16 @@ async function run() {
       [arena, 'Arena checkout', 1, 400], [archiveDeck, 'Archive checkout', 1, 400], [empty, 'Empty checkout', 1, 400]
     ]) assert.strictEqual((await checkout(id, name, user)).status, status);
     assert.deepStrictEqual(await snapshot(), validationBefore);
+
+    const large = await box('Large source');
+    const lots = await copy('stack', 6000, large);
+    const more = await copy('own', 4001, large);
+    const oversized = await deck('Oversized move', [['stack', 6000, lots], ['own', 4001, more]]);
+    const beforeLimit = await snapshot();
+    const rejected = await request(oversized, 'Too many moves');
+    assert.strictEqual(rejected.status, 400);
+    assert.match(rejected.body.error, /10000/);
+    assert.deepStrictEqual(await snapshot(), beforeLimit, 'the aggregate expansion limit applies before any copies move');
 
     const atomicDeck = await deck('Atomic checkout', [['checkout-good', 2, rollbackGood]]);
     for (const [stage, trigger] of [

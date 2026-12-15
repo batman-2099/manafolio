@@ -336,6 +336,21 @@ async function main() {
     }
   }
 
+  // Two faces reserved by one deck still refer to distinct physical copies.
+  const pair = (await db.run(`INSERT INTO collection (card_id, reverse_card_id, user_id, quantity, location_id, compartment_id, position)
+    VALUES ('stock-0', 'stock-1', 1, 2, ?, ?, 70000)`, [location, compartment])).lastID;
+  const pairedDeck = (await db.run("INSERT INTO decks (name, user_id, checked_out) VALUES ('Both faces', 1, 1)")).lastID;
+  for (const face of ['stock-1', 'stock-0']) {
+    await db.run('INSERT INTO deck_cards (deck_id, card_id, quantity) VALUES (?, ?, 1)', [pairedDeck, face]);
+    await db.run('INSERT INTO deck_card_allocations (deck_id, card_id, entry_id, quantity) VALUES (?, ?, ?, 1)', [pairedDeck, face, pair]);
+  }
+  const paired = await request('POST', endpoint, {
+    revision: (await request('GET', endpoint)).body.revision, entry_id: pair, copy_index: 0, status: 'missing',
+  });
+  assert.strictEqual(paired.status, 200);
+  assert.deepStrictEqual(await db.all('SELECT card_id, entry_id FROM deck_card_allocations WHERE deck_id = ? ORDER BY card_id', [pairedDeck]),
+    [{ card_id: 'stock-0', entry_id: paired.body.updated_entry_id }, { card_id: 'stock-1', entry_id: pair }]);
+
   await db.run("UPDATE collection SET grader = 'PSA', cert_number = 'SAMPLE-LEGACY-CERT' WHERE id = ?", [ids[1]]);
   const certifiedState = await state();
   const certifiedSnapshot = (await request('GET', endpoint)).body;

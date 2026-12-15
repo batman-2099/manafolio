@@ -143,7 +143,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   const [decksError, setDecksError] = useState(false);
   const decksRequest = useRef(0);
   const deckDetailsRequest = useRef(0);
-  const [viewMode, setViewMode] = useState('list'); // 'list' or 'detail'
+  const [failedReload, setFailedReload] = useState(null);
   
   // Deck View & Display Modes
   const [cardDisplayMode, setCardDisplayMode] = useState(() => localStorage.getItem('deck_default_view') || 'list'); // 'list' | 'grid'
@@ -414,7 +414,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   ].filter(Boolean).join(' · ');
 
   const confirmLeaveEditor = () => {
-    if ((showAiBuilder && aiGuardState.busy) || (activeDeck && (editorBusy || savingRecord))) {
+    if ((showAiBuilder && aiGuardState.busy) || ((activeDeck || failedReload) && (editorBusy || savingRecord))) {
       showToast(t('deck.waitForOperation'), 'status');
       return false;
     }
@@ -435,7 +435,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     setBrowseFilters({});
     setShowBrowseFilters(false);
     setImportComparison(null);
-    setViewMode('list');
+    setFailedReload(null);
     fetchDecks();
   };
 
@@ -522,7 +522,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     setShowCreateModal(false);
   };
 
-  useBackGuard(viewMode === 'detail' && !!activeDeck, leaveDeck);
+  useBackGuard(!!activeDeck || !!failedReload, leaveDeck);
   useBackGuard(showCreateModal, () => creatingDeck ? false : closeCreateModal());
   useBackGuard(showArchidektModal, closeArchidektModal);
   useBackGuard(showSimulator, () => setShowSimulator(false));
@@ -679,22 +679,26 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...deckEditorState(deck), ...(cardMoves ? { card_moves: cardMoves } : {}) })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || t('deck.errSave'));
-      setCardMovePrompt(null);
-      if (await loadDeckDetails(deck.id)) showToast(data.message, 'success');
-      else setSaveDeckError(t('deck.errLoadDetails'));
-      await fetchDecks();
+      if (!response.ok) throw new Error((await response.json()).error || t('deck.errSave'));
     } catch (error) {
       console.error(error);
       setSaveDeckError(error.message);
       showToast(error.message, 'error');
+      return;
     } finally {
       setSavingDeck(false);
     }
+    setCardMovePrompt(null);
+    refreshCommittedDeck(deck.id, 'aiDeck.saved');
   };
 
-  const loadDeckDetails = async (deckId) => {
+  const refreshCommittedDeck = (id, notice) => {
+    showToast(t(notice), 'success');
+    fetchDecks();
+    loadDeckDetails(id, notice);
+  };
+
+  const loadDeckDetails = async (deckId, committedNotice) => {
     const request = ++deckDetailsRequest.current;
     searchRequest.current++;
     setSearching(false);
@@ -728,12 +732,19 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
       setBrowseFilters({});
       setShowBrowseFilters(false);
       setImportComparison(null);
-      setViewMode('detail');
+      setFailedReload(null);
       return true;
     } catch (err) {
       if (request !== deckDetailsRequest.current) return false;
       console.error(err);
-      showToast(t('deck.errLoadDetails'), 'error');
+      if (committedNotice) {
+        // The server may have replaced cards or moved their sources. Never reuse the old draft.
+        setActiveDeck(null);
+        setPreviewCard(null);
+        setFailedReload({ id: deckId, notice: committedNotice });
+      } else if (!failedReload) {
+        showToast(t('deck.errLoadDetails'), 'error');
+      }
       return false;
     } finally {
       if (request === deckDetailsRequest.current) setLoading(false);
@@ -1258,6 +1269,18 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     setShowImportModal(false);
   };
 
+  if (failedReload) return (
+    <div className="glass-panel deck-editor-header">
+      <p role={loading ? 'status' : 'alert'}>
+        {t(failedReload.notice)} {t(loading ? 'common.loading' : 'deck.errLoadDetails')}
+      </p>
+      <div className="deck-tools">
+        <button className="btn btn-secondary" disabled={editorBusy} onClick={leaveDeck}>{t('deck.backToDecks')}</button>
+        <button className="btn btn-primary" disabled={loading} onClick={() => loadDeckDetails(failedReload.id)}>{t('common.retry')}</button>
+      </div>
+    </div>
+  );
+
   const deckGame = activeDeck?.game;
 
   const cardGroup = (card) => typeCategory(card.subtypes);
@@ -1631,16 +1654,14 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
           onClose={requestCloseAiBuilder}
           onGuardStateChange={setAiGuardState}
           onOpenAiSettings={onOpenAiSettings}
-          onSaved={async id => {
+          onSaved={id => {
             closeAiBuilder();
-            showToast(t(id === aiSourceDeck?.id ? 'aiDeck.saved' : 'deck.created'), 'success');
-            await fetchDecks();
-            await loadDeckDetails(id);
+            refreshCommittedDeck(id, id === aiSourceDeck?.id ? 'aiDeck.saved' : 'deck.created');
           }}
         />
       )}
       {/* 1. SELECTION MENU VIEW OF ALL DECKS */}
-      {viewMode === 'list' && !showAiBuilder && (
+      {!activeDeck && !showAiBuilder && (
         <div className="deck-gallery" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           
           {/* Top Banner Header & Primary Action */}
@@ -2108,7 +2129,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
 
 
       {/* 2. DECK EDITOR / DETAIL VIEW */}
-      {viewMode === 'detail' && activeDeck && !showAiBuilder && (
+      {activeDeck && !showAiBuilder && (
         <div className="deck-editor" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', minWidth: 0 }}>
           {/* Header */}
           {deckDraft && (
@@ -2980,11 +3001,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
         deck={activeDeck} saved={JSON.parse(savedEditorState)} unsaved={hasUnsavedChanges}
         onClose={() => setShowHistory(false)}
         onUpdate={fetchDecks} showToast={showToast}
-        onRestored={async () => {
-          if (!await loadDeckDetails(activeDeck.id)) throw new Error(t('deck.errLoadDetails'));
-          await fetchDecks();
-          showToast(t('history.restored'), 'success');
-        }}
+        onRestored={() => refreshCommittedDeck(activeDeck.id, 'history.restored')}
       />}
 
       {showShareModal && activeDeck && (

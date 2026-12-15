@@ -48,6 +48,9 @@ export async function runUiStorageRegressions({ pressKey, dragCard } = {}) {
     else if (url === '/api/locations/7') body = { id: 7, type: 'Binder', sort_order: 'custom' };
     else if (url === '/api/locations/7/compartments') body = [compartment];
     else if (url === '/api/collection?compartment_id=70') body = cards.map(card => ({ ...card }));
+    else if (url === '/api/locations/8/stocktake') body = { revision: 'large', entries: [
+      cards[0], { ...cards[1], quantity: 2147483647 },
+    ] };
     else if (url === '/api/locations/7/stocktake') body = { revision: 'fixture', entries: [{
       ...cards[0], quantity: 4, reserved_quantity: 2, deck_allocations: [
         { deck_id: 1, name: 'Boros, skies', quantity: 1, checked_out: true },
@@ -135,6 +138,12 @@ export async function runUiStorageRegressions({ pressKey, dragCard } = {}) {
     assert(!copies[3].textContent.includes('deck') && !copies[3].textContent.includes(en['deck.inPlay']),
       'an unallocated copy must not inherit a sibling copy’s deck');
     cases.push('stocktake deck names and pulled status mapped to individual copies');
+    await act(async () => render(<StocktakeDialog location={{ id: 8, name: 'Large box' }} onClose={() => {}} onApplied={() => {}} />));
+    const visibleCopies = () => [...document.querySelectorAll('.stocktake-card')];
+    const lastCopy = visibleCopies().at(-1).dataset.copy;
+    const next = [...document.querySelectorAll('.stocktake-panel button')].find(node => node.textContent === en['collection.nextPage']);
+    await activate(next);
+    assert(visibleCopies()[0].dataset.copy === `2:${Number(lastCopy.split(':')[1]) + 1}`, 'stocktake pages preserve absolute indices across entries');
 
     const missingStack = [reserved, { ...reserved, entry_id: 3, missing: 1 }];
     await act(async () => render(<CompartmentView compartment={compartment} cards={missingStack} locationType="Binder" allowStacking />));

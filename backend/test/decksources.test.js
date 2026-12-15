@@ -99,6 +99,13 @@ async function main() {
     assert.strictEqual(lockedSaved.description, lockedDraft.description);
     assert.strictEqual(lockedSaved.cards[0].checked_out, 1);
     assert.strictEqual(lockedSaved.cards[0].source_entry_id, lead);
+    assert.strictEqual(lockedSaved.cards[0].locked_qty, 2);
+    await db.run('UPDATE collection SET missing = 1 WHERE id = ?', [lead]);
+    await db.run("UPDATE collection SET list_type = 'graveyard' WHERE id = ?", [sibling]);
+    const available = (await request('GET', `decks/${duplicate}`)).body.cards[0];
+    assert.deepStrictEqual([available.owned_qty, available.locked_qty, available.locked_decks], [4, 0, null]);
+    await db.run('UPDATE collection SET missing = 0 WHERE id = ?', [lead]);
+    await db.run("UPDATE collection SET list_type = 'collection' WHERE id = ?", [sibling]);
     assert.strictEqual((await checkout(duplicate)).status, 400, 'a selected location never falls back to free copies elsewhere');
     assert.deepStrictEqual((await request('GET', `decks/${duplicate}`)).body, lockedSaved);
     assert.deepStrictEqual(await checkedOutAllocation(1), new Map([[lead, 1], [sibling, 1]]), 'failed checkout leaves existing reservations untouched');
@@ -147,6 +154,13 @@ async function main() {
     assert.deepStrictEqual(await db.all('SELECT * FROM deck_card_allocations WHERE deck_id = ?', [stale.id]), []);
     assert.strictEqual((await save(stale.id, null)).status, 200);
     assert.strictEqual((await checkout(stale.id)).status, 200, 'explicitly choosing Automatic clears the stale preference');
+    const large = await createDeck('Large');
+    await db.run("INSERT INTO deck_cards (deck_id, card_id, quantity) VALUES (?, 'card', 10001)", [large]);
+    await db.run("INSERT INTO collection (card_id, quantity, user_id) VALUES ('card', 10001, 1)");
+    await db.run(`CREATE TRIGGER reject_container BEFORE INSERT ON locations
+      BEGIN SELECT RAISE(ABORT, 'must validate before creating a container'); END`);
+    const oversized = await request('POST', `decks/${large}/container`, { name: 'Too many moves' });
+    assert.strictEqual(oversized.status, 400, JSON.stringify(oversized.body));
     console.log('Deck source persistence, grouped checkout and return HTTP regression passed');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));

@@ -48,6 +48,7 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
   const [accessKeyLoading, setAccessKeyLoading] = useState(false);
 
   const [publicBaseUrl, setPublicBaseUrl] = useState('');
+  const restoreLimit = useRef(null);
   const [bulkTime, setBulkTime] = useState('');
   const [bulkBusy, setBulkBusy] = useState('loading');
   const [bulkNotice, setBulkNotice] = useState(null);
@@ -93,6 +94,7 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
       .then(data => {
         if (cancelled) return;
         setPublicBaseUrl(data.public_base_url || '');
+        restoreLimit.current = data.restore_limit_mb;
         setBulkTime(data.scryfall_bulk_download_time || '10:00');
       })
       .catch(() => {
@@ -200,7 +202,7 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
       '',
       '<!-- Screenshots help a lot. Please remove anything you would rather not share. -->',
     ].join('\n');
-    return issueUrl(REPO_URL, { labels: 'bug', title: '[Bug] ', body });
+    return issueUrl({ labels: 'bug', title: '[Bug] ', body });
   };
 
   const featureRequestUrl = () => {
@@ -213,13 +215,22 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
       '',
       `<!-- Manafolio ${shownVersion || 'unknown'} -->`,
     ].join('\n');
-    return issueUrl(REPO_URL, { labels: 'enhancement', title: '[Feature] ', body });
+    return issueUrl({ labels: 'enhancement', title: '[Feature] ', body });
+  };
+
+  const exceedsRestoreLimit = bytes => {
+    const limit = restoreLimit.current;
+    if (!limit || bytes <= limit * 1024 * 1024) return false;
+    setImportNotice({ error: true, key: 'settings.restoreLimit', values: { limit } });
+    return true;
   };
 
   const handleImportFile = async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file || importBusyRef.current) return;
+    const token = localStorage.getItem('manafolio_token');
+    const isCurrent = () => mountedRef.current && token === localStorage.getItem('manafolio_token');
     importBusyRef.current = true;
     setImportBusy(true);
     setImportNotice({ key: 'settings.importing' });
@@ -231,8 +242,12 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
         setImportNotice({ error: true, key: 'settings.errReadFile' });
         return;
       }
+      if (!isCurrent()) {
+        setImportNotice(null);
+        return;
+      }
       const filename = file.name.toLowerCase();
-      let format = filename.endsWith('.json') ? 'json' : (filename.endsWith('.txt') ? 'manabox' : 'csv');
+      const format = filename.endsWith('.json') ? 'json' : (filename.endsWith('.txt') ? 'manabox' : 'csv');
       let completeBackup = false;
       if (format === 'json') {
         try {
@@ -240,17 +255,23 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
           completeBackup = parsed?.format === 'manafolio-backup' && parsed.version === 1;
         } catch { /* The server returns the normal JSON-import error. */ }
       }
-      if (!window.confirm(t(completeBackup ? 'settings.confirmRestore' : 'settings.confirmImport', { file: file.name }))) {
+      if (completeBackup && exceedsRestoreLimit(file.size)) return;
+      if (!window.confirm(t(completeBackup ? 'settings.confirmRestore' : 'settings.confirmImport', { file: file.name })) || !isCurrent()) {
         setImportNotice(null);
         return;
       }
-      if (completeBackup) format = 'backup';
-      const response = await fetch('/api/import', {
+      const response = await fetch(completeBackup ? '/api/import/backup' : '/api/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ format, data: fileData })
+        body: completeBackup ? fileData : JSON.stringify({ format, data: fileData })
       });
       const result = await response.json();
+      if (!isCurrent()) return;
+      if (result.summary?.failed.cards) {
+        const { added, failed } = result.summary;
+        setImportNotice({ error: true, message: `${t('importSummary.addedCards')}: ${added.cards}. ${t('importSummary.failedCards')}: ${failed.cards}. ${result.error || failed.items[0]?.error || ''}` });
+        return;
+      }
       setImportNotice(response.ok
         ? { message: result.message, key: 'settings.importOk' }
         : { error: true, key: 'settings.importFailed', values: { error: result.error || t('settings.unknownError') } });
@@ -337,6 +358,7 @@ function Settings({ user, initialSection, onUpdateUser, onSaveTheme, showToast }
       }
       const blob = await response.blob();
       downloadBlob(blob, format === 'backup' ? 'manafolio_backup.json' : `manafolio_collection.${format === 'json' ? 'json' : 'csv'}`);
+      if (format === 'backup') exceedsRestoreLimit(blob.size);
     } catch (err) {
       console.error(err);
       showToast(t('settings.errExportGeneric'), 'error');

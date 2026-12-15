@@ -28,7 +28,7 @@ const path = require('path');
 const { pipeline } = require('node:stream/promises');
 const { randomUUID } = require('node:crypto');
 
-const MODEL_DIR = process.env.CV_MODEL_DIR || path.join(__dirname, '..', '..', 'data', 'models');
+const MODEL_DIR = path.resolve(process.env.CV_MODEL_DIR || path.join(__dirname, '..', '..', 'data', 'models'));
 const HF = 'https://huggingface.co';
 
 // Sizes are asserted, not assumed. A truncated ONNX file fails at session

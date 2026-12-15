@@ -1,16 +1,15 @@
 const db = require('../db');
 const { resolveCardPrice } = require('./priceHelpers');
 
-let setsCache = [];
 // Chronological rank by set name; the first row wins for a duplicated name, as findIndex did.
 let setRank = new Map();
 async function loadSetsCache(database) {
   const dbClient = database || db;
   try {
-    setsCache = await dbClient.all('SELECT * FROM sets ORDER BY release_date ASC, id ASC');
+    const sets = await dbClient.all('SELECT name FROM sets ORDER BY release_date ASC, id ASC');
     setRank = new Map();
-    setsCache.forEach((set, index) => { if (!setRank.has(set.name)) setRank.set(set.name, index); });
-    console.log(`Loaded ${setsCache.length} sets into compartmentSort cache`);
+    sets.forEach(({ name }, index) => { if (!setRank.has(name)) setRank.set(name, index); });
+    console.log(`Loaded ${sets.length} sets into compartmentSort cache`);
   } catch (e) {
     console.error('Failed to load sets cache', e);
   }
@@ -572,10 +571,12 @@ async function rebalanceCompartmentByScheme(database, compartmentId, sortOrder, 
         nextSlot += key ? 1 : (card.quantity || 1);
         if (key) stackPositions.set(key, newPos);
       }
+      if (newPos === card.position) return;
       posCaseStr += `WHEN ? THEN ? `;
       params.push(card.id, newPos);
       ids.push(card.id);
     });
+    if (!ids.length) continue;
     posCaseStr += 'END';
 
     const placeholders = ids.map(() => '?').join(',');
@@ -609,7 +610,6 @@ function getSortCategory(card, sortOrder) {
   if (primary === 'set_name') return card.set_name || 'Unknown Set';
   if (primary === 'set') {
     if (!card.set_name) return 'Unknown Set';
-    if (!setsCache || setsCache.length === 0) return card.set_name;
     const idx = setRank.get(card.set_name);
     return idx !== undefined ? `${idx + 1}. ${card.set_name}` : card.set_name;
   }

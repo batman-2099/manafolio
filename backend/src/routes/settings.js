@@ -92,7 +92,7 @@ async function getEffectiveSettings() {
 // Any logged-in user can read effective settings (needed to render share links)
 router.get('/', async (req, res) => {
   try {
-    res.json(await getEffectiveSettings());
+    res.json({ ...await getEffectiveSettings(), restore_limit_mb: req.app.locals.restoreLimitMiB });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to retrieve settings' });

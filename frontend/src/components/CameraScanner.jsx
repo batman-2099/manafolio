@@ -427,8 +427,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
   // The remaining candidates stay one tap away during the countdown so a
   // near-identical printing can be corrected without requiring an undo.
   const [autoAddAlternatives, setAutoAddAlternatives] = useState([]);
-  // The picker opens compact and expands on request rather than dumping eight
-  // cards at once.
+  // The picker opens compact and expands on request.
   const [showAllMatches, setShowAllMatches] = useState(false);
   const PICKER_PREVIEW = 4;
   // The last scan's full candidate list, kept after the picker closes so the
@@ -1223,7 +1222,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
   // the set was built, and one re-spelling would drop the candidate entirely.
   //
   // Failures resolve to null rather than throwing — one unresolvable candidate
-  // must not take the other seven down with it.
+  // must not take the others down with it.
   const resolveCandidates = async (cands, game, lang, signal) => Promise.all(
     cands.map(async (cand) => {
       // Already hydrated server-side (exact set+number hit in card_cache).
@@ -1386,7 +1385,9 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
         setDebugCandidates(candidates.map(candidate => ({ ...candidate, verified })));
         scanMatchReasons(data).forEach(reason => reasons.add(reason));
         const resolveStarted = performance.now();
-        const resolved = await resolveCandidates([...candidates, ...alternatives].slice(0, 8), matchGame, scanLang, controller.signal);
+        // The server may append an exact OCR printing beyond the visual shortlist for manual review.
+        const ranked = alternatives.length ? candidates.concat(alternatives) : candidates;
+        const resolved = await resolveCandidates(ranked, matchGame, scanLang, controller.signal);
         if (scanId !== currentScanId.current) return;
         timing.resolveMs = performance.now() - resolveStarted;
         setDebugTimings(previous => previous.map(item => item.frame === pass ? { ...timing } : item));
@@ -1508,133 +1509,66 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
     }
   };
 
-  // "Change printing"
-  //
-  // Visual scanning matches artwork, but the same illustration is reprinted across sets.
-  // This asks for every printing of this card's name across sets, sorted by visual match to the scan.
-  const findOtherPrintings = async () => {
-    if (!selectedCard || findingPrintings) return;
-    setFindingPrintings(true);
+  const searchMatches = async (query, setSearching) => {
+    setSearching(true);
     const scanId = ++currentScanId.current;
     scanAbortRef.current?.abort();
     const controller = new AbortController();
     scanAbortRef.current = controller;
     try {
-      const searchGame = selectedCard.game || 'mtg';
-      const searchLang = scanLang;
-      const p = new URLSearchParams({
-        game: searchGame,
-        lang: searchLang,
-        name: selectedCard.name,
-        prints: '1',
-        scope: 'internet',
-      });
-      const hasImage = lastScanImgRef.current;
-      const res = hasImage
+      const params = { ...query, lang: scanLang, scope: 'internet' };
+      const image = lastScanImgRef.current;
+      const response = image
         ? await fetch('/api/search', {
             method: 'POST',
             signal: controller.signal,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              game: searchGame,
-              lang: searchLang,
-              name: selectedCard.name,
-              prints: '1',
-              scope: 'internet',
-              image: lastScanImgRef.current,
-              cropped: lastScanCroppedRef.current,
-            }),
+            body: JSON.stringify({ ...params, image, cropped: lastScanCroppedRef.current }),
           })
-        : await fetch(`/api/search?${p.toString()}`, { signal: controller.signal });
-      const raw = res.ok ? await res.json() : [];
+        : await fetch(`/api/search?${new URLSearchParams(params)}`, { signal: controller.signal });
       if (scanId !== currentScanId.current) return;
-      const found = [...raw].sort((a, b) => {
-        const aScore = a.score !== undefined && a.score !== null ? a.score : -Infinity;
-        const bScore = b.score !== undefined && b.score !== null ? b.score : -Infinity;
-        if (aScore !== bScore) return bScore - aScore;
-        return (b.image_url ? 1 : 0) - (a.image_url ? 1 : 0);
-      });
-      if (found.length <= 1) {
-        showToast(t('scan.noOtherPrintings'), 'status');
-        return;
-      }
-      setLastMatches(found);
-      setIsDrawerOpen(false);
-      setScanMatches(found);
-      setShowAllMatches(true);
+      if (!response.ok) throw new Error('Search request failed');
+      const matches = await response.json();
+      if (scanId !== currentScanId.current) return;
+      return matches.sort((a, b) =>
+        (b.score ?? -Infinity) - (a.score ?? -Infinity) || Number(!!b.image_url) - Number(!!a.image_url));
     } catch {
-      if (scanId === currentScanId.current) showToast(t('scan.noOtherPrintings'), 'status');
+      if (scanId === currentScanId.current) showToast(t('search.errRequest'), 'error');
     } finally {
       if (scanId === currentScanId.current) {
-        setFindingPrintings(false);
+        setSearching(false);
         scanAbortRef.current = null;
       }
     }
   };
 
-  const handleManualSearch = async (e) => {
-    if (e && e.preventDefault) e.preventDefault();
+  const showSearchResults = matches => {
+    setLastMatches(matches);
+    setIsDrawerOpen(false);
+    setScanMatches(matches);
+    setShowAllMatches(true);
+  };
+
+  const findOtherPrintings = async () => {
+    if (!selectedCard || findingPrintings) return;
+    const matches = await searchMatches({
+      game: selectedCard.game || 'mtg', name: selectedCard.name, prints: '1',
+    }, setFindingPrintings);
+    if (!matches) return;
+    if (matches.length <= 1) return showToast(t('scan.noOtherPrintings'), 'status');
+    showSearchResults(matches);
+  };
+
+  const handleManualSearch = async (event) => {
+    event.preventDefault();
     const q = manualSearchText.trim();
     if (!q || manualSearching || draftBusyRef.current) return;
     if (loadingRef.current) handleCancelScan();
-    setManualSearching(true);
-    const scanId = ++currentScanId.current;
-    scanAbortRef.current?.abort();
-    const controller = new AbortController();
-    scanAbortRef.current = controller;
-    try {
-      const p = new URLSearchParams({
-        game: 'mtg',
-        lang: scanLang,
-        scope: 'internet',
-        q,
-      });
-      const hasImage = lastScanImgRef.current;
-      const searchResponse = hasImage
-        ? await fetch('/api/search', {
-            method: 'POST',
-            signal: controller.signal,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              game: 'mtg',
-              lang: scanLang,
-              scope: 'internet',
-              q,
-              image: lastScanImgRef.current,
-              cropped: lastScanCroppedRef.current,
-            }),
-          })
-        : await fetch(`/api/search?${p.toString()}`, { signal: controller.signal });
-      if (scanId !== currentScanId.current) return;
-      if (searchResponse.ok) {
-        const m = await searchResponse.json();
-        if (scanId !== currentScanId.current) return;
-        if (m.length) {
-          const sorted = [...m].sort((a, b) => {
-            const aScore = a.score !== undefined && a.score !== null ? a.score : -Infinity;
-            const bScore = b.score !== undefined && b.score !== null ? b.score : -Infinity;
-            if (aScore !== bScore) return bScore - aScore;
-            return (b.image_url ? 1 : 0) - (a.image_url ? 1 : 0);
-          });
-          setScanMatches(sorted);
-          setLastMatches(sorted);
-          setScanStatus('');
-          setIsDrawerOpen(false);
-          setShowAllMatches(true);
-        } else {
-          showToast(t('scan.errManualSearch'), 'error');
-        }
-      } else {
-        showToast(t('scan.errManualSearch'), 'error');
-      }
-    } catch {
-      if (scanId === currentScanId.current) showToast(t('scan.errManualSearch'), 'error');
-    } finally {
-      if (scanId === currentScanId.current) {
-        setManualSearching(false);
-        scanAbortRef.current = null;
-      }
-    }
+    const matches = await searchMatches({ game: 'mtg', q }, setManualSearching);
+    if (!matches) return;
+    if (!matches.length) return showToast(t('scan.errManualSearch'), 'error');
+    setScanStatus('');
+    showSearchResults(matches);
   };
 
   const closeDrawer = () => {
@@ -2786,10 +2720,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
               </form>
             </div>
 
-            {/* Strongest matches first — the same order, and the same cards, as
-                the match list. Only the first few are shown: eight cards at
-                once is a wall to read while holding the card you are trying to
-                identify, and the answer is usually near the top. */}
+            {/* Keep the strongest matches first even when the picker expands. */}
             <div className="scan-suggestions-grid">
               {(showAllMatches ? scanMatches : scanMatches.slice(0, PICKER_PREVIEW)).map(card => (
                 <button type="button" key={card.id} className="tcg-card" disabled={draftBusy || manualSearching || draftsLoading || draftsError || draftAction !== null} onClick={() => priceCheck ? openQuickAdd(card) : autoAddCard(card)} style={{ cursor: 'pointer', background: 'none', border: 0, padding: 0, font: 'inherit' }}>

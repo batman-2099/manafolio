@@ -28,6 +28,7 @@ async function main() {
     app.use(express.json());
     app.use('/api/admin', require('../src/routes/admin'));
     app.use('/api/auth', require('../src/routes/auth'));
+    app.use('/api/shared', require('../src/routes/shared'));
     server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
     const request = (method, id, body) => fetch(`http://127.0.0.1:${server.address().port}/api/admin/users/${id}`, {
@@ -41,11 +42,29 @@ async function main() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
     });
-    await db.run("INSERT INTO card_cache (id, name, set_id, game) VALUES ('owned-lea', 'Owned Alpha card', 'lea', 'mtg')");
+    const signup = { username: ' NEW-Admin ', password: 'new-admin-password', role: 'admin' };
+    assert.strictEqual((await request('POST', '', { ...signup, role: 'invalid' })).status, 400);
+    assert.strictEqual((await request('POST', '', signup)).status, 201);
+    assert.strictEqual((await request('POST', '', { ...signup, username: 'new-admin' })).status, 400);
+    assert.deepStrictEqual(await db.get(`SELECT role, share_enabled FROM users WHERE username = 'new-admin'`),
+      { role: 'admin', share_enabled: 0 });
+    await db.run(`INSERT INTO card_cache (id, name, set_id, game, price_trend, price_normal, price_holofoil)
+      VALUES ('owned-lea', 'Owned Alpha card', 'lea', 'mtg', 4, 5, 7)`);
     const { lastID: locationId } = await db.run(
       "INSERT INTO locations (name, type, user_id) VALUES ('Real collection', 'Binder', ?)", [owner.id]);
     await db.run(`INSERT INTO collection (card_id, user_id, quantity, location_id, notes)
       VALUES ('owned-lea', ?, 3, ?, 'Keep this real collection entry')`, [owner.id, locationId]);
+    await db.run(`INSERT INTO collection (card_id, user_id, quantity, list_type, printing, market_value)
+      VALUES ('owned-lea', ?, 2, 'collection', 'Normal', 12),
+             ('owned-lea', ?, 1, 'collection', 'Holofoil', NULL),
+             ('owned-lea', ?, 1, 'collection', 'Normal', NULL),
+             ('owned-lea', ?, 3, 'graveyard', 'Normal', 100)`, [memberId, memberId, memberId, memberId]);
+    await db.run('UPDATE users SET share_enabled = 1 WHERE id = ?', [memberId]);
+    const users = await (await request('GET', '')).json();
+    assert.deepStrictEqual(users.map(u => [u.username, u.total_cards, u.unique_cards, u.total_value]),
+      [['admin', 3, 1, 15], ['member', 4, 1, 36], ['new-admin', 0, 0, 0]]);
+    const share = await (await fetch(`http://127.0.0.1:${server.address().port}/api/shared/member-share`)).json();
+    assert.deepStrictEqual(share.stats.summary, { totalCards: 4, uniqueCards: 1, totalValue: 36 });
     const collectionBeforeSeed = await db.all('SELECT * FROM collection ORDER BY id');
     const locationsBeforeSeed = await db.all('SELECT * FROM locations ORDER BY id');
     const seedResponse = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/seed-cards`, {

@@ -20,6 +20,9 @@ export async function runUiSearchRegressions() {
   const requests = [];
   const unexpected = [];
   const singleWrites = [];
+  const csvMapping = { name: 'Name', quantity: 'Qty', printing: 'Foil' };
+  let csvPreviewRequest;
+  let csvCommit;
   let lookupCount = 0;
   let tokenResults = null;
   let rapidPriceCard = null;
@@ -46,6 +49,14 @@ export async function runUiSearchRegressions() {
   let settlePrecon;
   window.fetch = async (url, options = {}) => {
     if (String(url).startsWith('/api/mtg-decks?')) return response([precon, { ...precon, fileName: 'other-precon', name: 'Other precon' }]);
+    if (url === '/api/import/preview') {
+      csvPreviewRequest = JSON.parse(options.body);
+      return response({ headers: ['Name', 'Qty', 'Foil'], mapping: csvMapping, cards: 1, quantity: 3, errors: [] });
+    }
+    if (url === '/api/import') {
+      csvCommit = JSON.parse(options.body);
+      return response({ error: 'Sample import failed' }, 500);
+    }
     if (String(url).startsWith(`/api/mtg-decks/${precon.fileName}/tokens?`)) {
       tokenLookups++;
       assert(new URL(String(url), location.origin).searchParams.get('token_edition') === 'fixture-edition', 'token preparation receives the selected edition');
@@ -128,6 +139,53 @@ export async function runUiSearchRegressions() {
     assert(modes?.getAttribute('aria-label'), 'mode group has a name');
     assert(modes.querySelectorAll('[aria-pressed="true"]').length === 1, 'exactly one mode is pressed');
     assert(button(en['addCards.search']).getAttribute('aria-pressed') === 'true', 'search mode announced as selected');
+    const csvInput = host.querySelector('input[accept*=".csv"]');
+    const savedToken = localStorage.getItem('manafolio_token');
+    const restoreToken = () => {
+      if (savedToken === null) localStorage.removeItem('manafolio_token');
+      else localStorage.setItem('manafolio_token', savedToken);
+    };
+    const upload = async switchSession => {
+      const read = FileReader.prototype.readAsText;
+      try {
+        await act(async () => {
+          const finished = new Promise(resolve => {
+            FileReader.prototype.readAsText = function (file) {
+              this.addEventListener('loadend', resolve, { once: true });
+              read.call(this, file);
+            };
+          });
+          const files = new DataTransfer();
+          files.items.add(new File(['Name,Qty,Foil\nGoblin,3,false'], 'sample.csv', { type: 'text/csv' }));
+          csvInput.files = files.files;
+          csvInput.dispatchEvent(new Event('change', { bubbles: true }));
+          if (switchSession) localStorage.setItem('manafolio_token', 'replacement-session');
+          await finished;
+        });
+      } finally {
+        FileReader.prototype.readAsText = read;
+        restoreToken();
+      }
+    };
+    await upload(true);
+    assert(!csvPreviewRequest, 'file reads completed after a session switch cannot upload to the next account');
+    await upload(false);
+    const csvDialog = button(en['csvPreview.commit']).closest('dialog');
+    assert(csvPreviewRequest.suggestMapping && [...csvDialog.querySelectorAll('strong')].some(node => node.textContent === '3'),
+      'first review uses the copy count previewed with suggested columns');
+    try {
+      localStorage.setItem('manafolio_token', 'replacement-session');
+      const originalPreview = csvPreviewRequest;
+      await click(button(en['csvMapping.refresh']));
+      await click(button(en['csvPreview.commit']));
+      assert(csvPreviewRequest === originalPreview && !csvCommit, 'a session switch prevents preview refresh and commit before remount');
+    } finally {
+      restoreToken();
+    }
+    await click(button(en['csvPreview.commit']));
+    assert(csvCommit.data === csvPreviewRequest.data && JSON.stringify(csvCommit.mapping) === JSON.stringify(csvMapping),
+      'CSV confirmation uses the exact file and mapping returned for the first preview');
+    await closeOverlay(async () => [...csvDialog.querySelectorAll('button')].find(node => node.textContent.trim() === en['common.cancel']).click());
     await change(host.querySelector('#search-card-name'), 'Sample');
     await act(async () => host.querySelector('#search-card-name').form.requestSubmit());
     await click(button(en['collection.select']));
@@ -294,7 +352,7 @@ export async function runUiSearchRegressions() {
     await rapidSubmit();
     assert(sessionTotal() === totalBeforeFailure, 'failed additions do not change the session total');
     failRapidWrite = false;
-    rapidPriceCard = { ...front, id: 'foil-shortcut', name: 'Foil shortcut', number: '123a', subtypes: [] };
+    rapidPriceCard = { ...front, id: 'foil-shortcut', name: 'Foil shortcut', set_name: 'Ordinary Set', number: '123a', subtypes: [] };
     await change(host.querySelector('#rapid-quantity'), '2');
     const lookupsBeforeDot = lookupCount;
     await change(host.querySelector('#rapid-card-number'), '.');
@@ -368,6 +426,20 @@ export async function runUiSearchRegressions() {
     assert(singleWrites.length === beforePairs + 2 && singleWrites.at(-1).card_id === 'mtg-suffix'
       && singleWrites.at(-1).reverse_card_id === back.id && singleWrites.at(-1).printing === 'Normal',
     'suffixes remain distinct and repeated Enter saves the pair only once');
+    const beforeSingles = singleWrites.length;
+    const base = { ...rapidPriceCard, id: 'base', number: '123' };
+    rapidPairResults = { '123a': [base], '123b': [rapidPriceCard], '999': [base] };
+    for (const number of ['123a', '123b', '999']) {
+      await change(host.querySelector('#rapid-card-number'), number);
+      await rapidSubmit();
+      assert(singleWrites.length === beforeSingles && host.querySelector('#rapid-card-number').value === number
+        && toasts.at(-1)[1] === 'status', `a sole nonmatching result for ${number} requires manual selection`);
+    }
+    rapidPairResults['123a'] = [base, rapidPriceCard];
+    await change(host.querySelector('#rapid-card-number'), '00123a');
+    await rapidSubmit();
+    assert(singleWrites.length === beforeSingles + 1 && singleWrites.at(-1).card_id === rapidPriceCard.id,
+      'leading zeros do not prevent a unique suffix match among similar printings');
     rapidPairResults = null;
 
     window.confirm = () => true;

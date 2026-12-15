@@ -222,8 +222,15 @@ async function inventory(userId, type, { include_checked_out = false, container_
   const allocated = type === 'collection' && !include_checked_out
     ? await checkedOutAllocation(userId, source?.id) : new Map();
   const reservedByFace = type === 'collection' && !include_checked_out
-    ? new Map((await db.all(`SELECT dc.card_id, SUM(dc.quantity) AS quantity
+    // Legacy checkouts without exact allocations still cap global availability
+    // by demand, even when their fallback plan lands on a missing copy.
+    ? new Map((await db.all(`SELECT dc.card_id, SUM(CASE
+        WHEN a.entry_id IS NULL THEN dc.quantity
+        WHEN c.list_type = 'collection' AND COALESCE(c.missing, 0) = 0 THEN a.quantity
+        ELSE 0 END) AS quantity
       FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id
+      LEFT JOIN deck_card_allocations a ON a.deck_id = dc.deck_id AND a.card_id = dc.card_id
+      LEFT JOIN collection c ON c.id = a.entry_id AND c.user_id = d.user_id AND c.game = d.game AND c.quantity > 0
       WHERE d.user_id = ? AND d.inventory_type = 'collection' AND d.checked_out = 1
         AND (? IS NULL OR d.id != ?) GROUP BY dc.card_id`, [userId, source?.id ?? null, source?.id ?? null]))
       .map(row => [row.card_id, row.quantity])) : new Map();
@@ -274,12 +281,10 @@ async function inventory(userId, type, { include_checked_out = false, container_
     const missing_qty = Math.max(sum(selected, entry => !usable(entry)),
       Math.min(sum(ownedEntries, entry => !usable(entry)), source_qty));
     const sources = eligibleByFace.get(row.id) || [];
-    const globalAvailable = Math.max(0, globalOwned - Math.max(reservedByFace.get(row.id) || 0,
-      ownedEntries.reduce((sum, entry) => sum + (allocated.get(entry.entry_id) || 0), 0)));
-    const selectedAvailable = (availableByFace.get(row.id) || [])
-      .filter(entry => !container_ids.length || selectedLocations.has(entry.location_id))
-      .reduce((sum, entry) => sum + entry.quantity, 0);
-    const available_qty = Math.min(globalAvailable, Math.max(selectedAvailable, Math.min(globalAvailable, source_qty)));
+    const available = availableByFace.get(row.id) || [];
+    const globalAvailable = Math.max(0, Math.min(globalOwned - (reservedByFace.get(row.id) || 0), sum(available, usable)));
+    const selectedAvailable = container_ids.length ? sum(available, entry => selectedLocations.has(entry.location_id)) : globalAvailable;
+    const available_qty = Math.min(globalAvailable, Math.max(selectedAvailable, source_qty));
     const card = parseCardRow(row);
     cards.push({
       ...card, owned_qty, missing_qty, locked_qty: Math.max(0, owned_qty - available_qty),

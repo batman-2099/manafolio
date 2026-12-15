@@ -46,7 +46,7 @@ router.get('/:share_token/containers/:id', async (req, res) => {
   const { share_token, id } = req.params;
   try {
     const owner = await db.get(`SELECT id, username, share_enabled, share_locations FROM users WHERE share_token = ?`, [share_token]);
-    if (!owner || owner.share_enabled === 0) {
+    if (owner?.share_enabled !== 1) {
       return res.status(404).json({ error: 'This card collection is private or does not exist.' });
     }
     if (owner.share_locations !== 1) {
@@ -103,7 +103,7 @@ router.get('/:share_token', async (req, res) => {
 
   try {
     const owner = await db.get(`SELECT id, username, share_enabled, share_locations FROM users WHERE share_token = ?`, [share_token]);
-    if (!owner || owner.share_enabled === 0) {
+    if (owner?.share_enabled !== 1) {
       return res.status(404).json({ error: 'This card collection is private or does not exist.' });
     }
 
@@ -182,7 +182,7 @@ router.get('/:share_token', async (req, res) => {
 
     // Calculate public stats
     let totalCards = 0;
-    let uniqueCards = formatted.length;
+    const printingIds = new Set();
     let totalValue = 0;
 
     const typeCounts = {};
@@ -193,6 +193,7 @@ router.get('/:share_token', async (req, res) => {
       const qty = row.quantity || 1;
       const price = row.price_trend || 0;
 
+      printingIds.add(row.card_id);
       totalCards += qty;
       totalValue += qty * price;
 
@@ -220,7 +221,7 @@ router.get('/:share_token', async (req, res) => {
       stats: {
         summary: {
           totalCards,
-          uniqueCards,
+          uniqueCards: printingIds.size,
           totalValue: parseFloat(totalValue.toFixed(2))
         },
         types: Object.keys(typeCounts).map(name => ({ name, value: typeCounts[name] })),

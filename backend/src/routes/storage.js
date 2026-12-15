@@ -11,7 +11,8 @@ const {
   rebalanceCompartmentByScheme,
   STACK_KEY_SQL
 } = require('../utils/compartmentSort');
-const { defaultCompartmentPlan, normalizeRuleConfig, assertStorageInventory, checkedOutSources, freezeSources, cardDeckAllocations, physicalCardEntries } = require('../utils/collectionHelpers');
+const { defaultCompartmentPlan, normalizeRuleConfig, assertStorageInventory, checkedOutSources, freezeSources,
+  cardDeckAllocations, physicalCardEntries, redistributeAllocations, rebalanceAfterMove } = require('../utils/collectionHelpers');
 const { normalizeMtgColorIdentity } = require('../utils/mtgColors');
 const { isMtgToken } = require('../utils/tokenPairing');
 const storageUnitTypes = require('../../../shared/storageUnitTypes.json');
@@ -417,8 +418,7 @@ router.post('/locations/:id/stocktake', async (req, res) => {
         throw Object.assign(new Error('Copy is not in this container.'), { status: 400, code: 'stocktake.invalid' });
       }
       const sources = entry.reserved_quantity > 0 ? await checkedOutSources(req.user.id) : [];
-      const reservations = sources.filter(source => source.entry_id === entry_id)
-        .sort((a, b) => a.deck_id - b.deck_id || a.card_id.localeCompare(b.card_id));
+      const reservations = sources.filter(source => source.entry_id === entry_id);
       // Freeze every source of affected legacy deck cards, not only this row:
       // a partial persisted allocation would disable fallback for their other copies.
       await freezeSources(sources.filter(source => reservations.some(reserved =>
@@ -461,22 +461,7 @@ router.post('/locations/:id/stocktake', async (req, res) => {
         }
         await db.run('UPDATE collection SET quantity = ?, position = ? WHERE id = ? AND user_id = ?',
           [retained.quantity, retained.position, entry_id, req.user.id]);
-        // Reservations occupy consecutive copies in deck order. Intersect those
-        // ranges with the actual split rows, retaining their return placements.
-        let reservedOffset = 0;
-        for (const source of reservations) {
-          await db.run('DELETE FROM deck_card_allocations WHERE deck_id = ? AND card_id = ? AND entry_id = ?',
-            [source.deck_id, source.card_id, entry_id]);
-          for (const segment of segments) {
-            const quantity = Math.min(reservedOffset + source.quantity, segment.offset + segment.quantity)
-              - Math.max(reservedOffset, segment.offset);
-            if (quantity > 0) {
-              await db.run(`INSERT INTO deck_card_allocations (deck_id, card_id, entry_id, quantity) VALUES (?, ?, ?, ?)`,
-                [source.deck_id, source.card_id, segment.id, quantity]);
-            }
-          }
-          reservedOffset += source.quantity;
-        }
+        await redistributeAllocations(reservations, segments);
         updatedEntryId = selected.id;
       }
       // Advance even within one millisecond so repeating an unchanged status invalidates its revision.
@@ -1004,7 +989,7 @@ router.post('/locations/:id/apply-all', async (req, res) => {
     for (const entryId of entry_ids) {
       const entry = entries.get(String(entryId));
       if (!entry) continue;
-      const source = await db.get(`SELECT cp.id, cp.locked, l.locked AS location_locked, l.sort_order, l.foil_sorting
+      const source = await db.get(`SELECT cp.id, cp.locked, l.locked AS location_locked, l.type, l.sort_order, l.foil_sorting
         FROM collection c JOIN compartments cp ON cp.id = c.compartment_id
         JOIN locations l ON l.id = cp.location_id AND l.user_id = c.user_id
         WHERE c.id = ? AND c.user_id = ?`, [entryId, req.user.id]);
@@ -1017,9 +1002,9 @@ router.post('/locations/:id/apply-all', async (req, res) => {
         recommended.location_id || id, recommended.compartment_id, recommended.position, entryId, req.user.id
       ]);
 
-      await rebalanceCompartmentByScheme(db, recommended.compartment_id, location.sort_order, location.foil_sorting);
+      await rebalanceAfterMove(recommended.compartment_id, req.user.id, location);
       if (source && source.id !== recommended.compartment_id) {
-        await rebalanceCompartmentByScheme(db, source.id, source.sort_order, source.foil_sorting);
+        await rebalanceAfterMove(source.id, req.user.id, source);
       }
       workingCompartments = await loadCompartments(db, id, req.user.id);
       filed++;

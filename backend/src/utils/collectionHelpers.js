@@ -2,8 +2,8 @@
 // module so the split route files (collection, storage, importExport) never have
 // to import each other.
 const db = require('../db');
-const { recommendSlot, compartmentLabel, locationAcceptsCard, RULE_CARD_COLUMNS, STACK_KEY_SQL } = require('./compartmentSort');
-const { rebalanceCompartmentPositions } = require('./priceHelpers');
+const { recommendSlot, compartmentLabel, locationAcceptsCard, RULE_CARD_COLUMNS, STACK_KEY_SQL,
+  stackKey, isBinderType, rebalanceCompartmentByScheme } = require('./compartmentSort');
 
 // Default compartment plan by container type — used when a caller doesn't
 // specify one at creation time (see POST /locations).
@@ -336,6 +336,24 @@ function assertStorageInventory(location, listType = 'collection') {
   }
 }
 
+// Append after the last occupied slot, including gaps and all copies of an unstacked row.
+async function appendPosition(compartmentId, userId, listType, twinKey = null, excludeEntryId = null) {
+  const row = await db.get(`
+    SELECT MAX(MAX(1, ROUND(COALESCE(position, 0) / 1000.0)) + ${twinKey ? '1' : 'quantity'}) AS next_slot
+      ${twinKey ? `, MIN(CASE WHEN position > 0 AND ${STACK_KEY_SQL} = ? THEN position END) AS twin` : ''}
+    FROM collection WHERE compartment_id = ? AND user_id = ? AND COALESCE(list_type, 'collection') = ? AND id IS NOT ?
+  `, [...(twinKey ? [twinKey] : []), compartmentId, userId, listType, excludeEntryId]);
+  return row.twin ?? (row.next_slot || 1) * 1000;
+}
+
+async function rebalanceAfterMove(compartmentId, userId, location) {
+  if (!compartmentId) return;
+  location ??= await db.get(`SELECT l.type, l.sort_order, l.foil_sorting FROM locations l
+    JOIN compartments cp ON cp.location_id = l.id WHERE cp.id = ? AND l.user_id = ?`, [compartmentId, userId]);
+  if (!location || (location.sort_order === 'custom' && isBinderType(location.type))) return;
+  await rebalanceCompartmentByScheme(db, compartmentId, location.sort_order, location.foil_sorting);
+}
+
 // Resolves where a card should actually land.
 async function resolveCompartmentAndPosition(opts) {
   const {
@@ -363,18 +381,11 @@ async function resolveCompartmentAndPosition(opts) {
     assertStorageInventory(compartment, listType);
     if (locId && Number(locId) !== compartment.loc_id) throw Object.assign(new Error('Compartment does not belong to this container'), { status: 400 });
 
-    // On a stacking container the slot count is what fills up, not the card count.
-    let countQuery = `SELECT ${compartment.allow_stacking ? `COUNT(DISTINCT ${STACK_KEY_SQL})` : 'SUM(quantity)'} as cnt FROM collection WHERE compartment_id = ? AND user_id = ? AND COALESCE(list_type, 'collection') = ?`;
-    let countParams = [compartmentId, uId, listType];
-    if (excludeEntryId) {
-      countQuery += ` AND id != ?`;
-      countParams.push(excludeEntryId);
-    }
-    const countRow = await db.get(countQuery, countParams);
-
     const label = `${compartmentLabel(compartment, compartment.loc_type)} (in ${compartment.loc_name})`;
-    if (position !== undefined) return { compartment_id: compartmentId, position, label, location_id: compartment.loc_id };
-    return { compartment_id: compartmentId, position: ((countRow?.cnt || 0) + 1) * 1000, label, location_id: compartment.loc_id };
+    const resolved = position !== undefined ? position : await appendPosition(compartmentId, uId, listType,
+      compartment.allow_stacking ? stackKey({ card_id: cId, reverse_card_id: reverseCardId, printing, foil_treatment: foilTreatment, language }) : null,
+      excludeEntryId);
+    return { compartment_id: compartmentId, position: resolved, label, location_id: compartment.loc_id };
   }
   if (!locId) {
     return { compartment_id: null, position: position !== undefined ? position : 0 };
@@ -428,33 +439,52 @@ function normalizeRuleConfig(rule_config) {
   return JSON.stringify(rule_config);
 }
 
+// Reservations occupy consecutive copies in deck order. Each segment keeps
+// the intersection of its original copy range with each reservation.
+async function redistributeAllocations(reservations, segments) {
+  reservations.sort((a, b) => a.deck_id - b.deck_id || a.card_id.localeCompare(b.card_id));
+  let offset = 0;
+  for (const source of reservations) {
+    await db.run('DELETE FROM deck_card_allocations WHERE deck_id = ? AND card_id = ? AND entry_id = ?',
+      [source.deck_id, source.card_id, source.entry_id]);
+    for (const segment of segments) {
+      const quantity = Math.min(offset + source.quantity, segment.offset + segment.quantity)
+        - Math.max(offset, segment.offset);
+      if (quantity > 0) {
+        await db.run(`INSERT INTO deck_card_allocations (deck_id, card_id, entry_id, quantity) VALUES (?, ?, ?, ?)`,
+          [source.deck_id, source.card_id, segment.id, quantity]);
+      }
+    }
+    offset += source.quantity;
+  }
+}
+
+function assertMoveCount(count) {
+  if (!Number.isSafeInteger(count) || count > 10000) {
+    throw Object.assign(new Error('Move at most 10000 copies at a time.'), { status: 400 });
+  }
+}
+
 // The caller holds a transaction. Reuse whole single copies, split only the
 // selected quantity from legacy stacks, and leave remaining source copies intact.
 // Return moved row IDs by original entry so callers can follow split copies.
-async function moveContainerCopies(userId, locationId, compartmentId, entries, quantity, placement = null) {
+async function moveContainerCopies(userId, locationId, compartmentId, entries, quantity, placement = null, frozenSources = null) {
   const moved = new Map();
   if (quantity <= 0 || entries.length === 0) return moved;
-  // Freeze legacy identities before filing changes their allocation order.
-  // Persist every source: a partial allocation disables fallback for that card.
-  const frozen = (await checkedOutSources(userId)).sort((a, b) =>
-    a.deck_id - b.deck_id || a.card_id.localeCompare(b.card_id));
-  await freezeSources(frozen);
+  assertMoveCount(Math.min(quantity, entries.reduce((sum, entry) => sum + entry.available, 0)));
+  // Linked deck edits freeze and exclude reservations before their first move.
+  if (!frozenSources) {
+    frozenSources = await checkedOutSources(userId);
+    await freezeSources(frozenSources);
+  }
   const reservations = new Map();
-  for (const source of frozen) {
+  for (const source of frozenSources) {
     if (!reservations.has(source.entry_id)) reservations.set(source.entry_id, []);
     reservations.get(source.entry_id).push(source);
   }
-  // Existing batch callers append; automatic filing supplies a resolved position
-  // and performs scheme-aware rebalancing itself.
-  let slot = 0;
-  if (!placement) {
-    await rebalanceCompartmentPositions(db, compartmentId, userId);
-    const occupied = await db.get(
-      `SELECT COUNT(*) AS count FROM collection WHERE compartment_id = ? AND user_id = ?`,
-      [compartmentId, userId]
-    );
-    slot = occupied.count;
-  }
+  // Batch destinations are nonstacking boxes. Automatic filing resolves each copy separately.
+  const start = placement ? placement.position : await appendPosition(compartmentId, userId, entries[0].list_type || 'collection');
+  let offset = 0;
   const sources = new Set();
   for (const entry of entries) {
     if (quantity <= 0) break;
@@ -464,12 +494,13 @@ async function moveContainerCopies(userId, locationId, compartmentId, entries, q
     const retainedQuantity = originalUsed ? 1 : entry.quantity - copies;
     const movedIds = originalUsed ? [entry.id] : [];
     moved.set(entry.id, movedIds);
-    const segments = [{ id: entry.id, offset: 0, quantity: retainedQuantity }];
+    const reserved = reservations.get(entry.id);
+    const segments = reserved && entry.quantity > 1 ? [{ id: entry.id, offset: 0, quantity: retainedQuantity }] : null;
     if (originalUsed) {
       await db.run(`
         UPDATE collection SET quantity = 1, location_id = ?, compartment_id = ?, position = ?
         WHERE id = ? AND user_id = ?
-      `, [locationId, compartmentId, placement ? placement.position : ++slot * 1000, entry.id, userId]);
+      `, [locationId, compartmentId, start + offset++ * 1000, entry.id, userId]);
     } else {
       await db.run(`UPDATE collection SET quantity = quantity - ? WHERE id = ? AND user_id = ?`, [copies, entry.id, userId]);
     }
@@ -485,32 +516,15 @@ async function moveContainerCopies(userId, locationId, compartmentId, entries, q
         entry.card_id, userId, entry.condition, entry.printing, entry.language, entry.purchase_price,
         entry.favorite, entry.is_trade, entry.list_type, entry.game, entry.added_at, entry.notes, entry.grader,
         entry.grade, entry.cert_number, entry.market_value, entry.market_value_source, entry.market_value_at, entry.missing,
-        locationId, compartmentId, placement ? placement.position : ++slot * 1000, entry.last_verified_at, entry.reverse_card_id || null, entry.foil_treatment ?? null
+        locationId, compartmentId, start + offset++ * 1000, entry.last_verified_at, entry.reverse_card_id || null, entry.foil_treatment ?? null
       ]);
-      segments.push({ id: inserted.lastID, offset: entry.quantity - copies + copy, quantity: 1 });
+      segments?.push({ id: inserted.lastID, offset: entry.quantity - copies + copy, quantity: 1 });
       movedIds.push(inserted.lastID);
     }
-    // As in stocktake, intersect each deck's consecutive reserved copies with
-    // the split rows. Retained copies come first; moved copies keep the remainder.
-    if (entry.quantity > 1) {
-      let reservedOffset = 0;
-      for (const source of reservations.get(entry.id) || []) {
-        await db.run('DELETE FROM deck_card_allocations WHERE deck_id = ? AND card_id = ? AND entry_id = ?',
-          [source.deck_id, source.card_id, entry.id]);
-        for (const segment of segments) {
-          const reserved = Math.min(reservedOffset + source.quantity, segment.offset + segment.quantity)
-            - Math.max(reservedOffset, segment.offset);
-          if (reserved > 0) {
-            await db.run(`INSERT INTO deck_card_allocations (deck_id, card_id, entry_id, quantity) VALUES (?, ?, ?, ?)`,
-              [source.deck_id, source.card_id, segment.id, reserved]);
-          }
-        }
-        reservedOffset += source.quantity;
-      }
-    }
-    if (entry.compartment_id) sources.add(entry.compartment_id);
+    if (segments) await redistributeAllocations(reserved, segments);
+    if (!placement && entry.compartment_id) sources.add(entry.compartment_id);
   }
-  if (!placement) for (const source of sources) await rebalanceCompartmentPositions(db, source, userId);
+  for (const source of sources) await rebalanceAfterMove(source, userId);
   return moved;
 }
 module.exports = {
@@ -519,6 +533,9 @@ module.exports = {
   sourceEntries,
   planCardSources,
   moveContainerCopies,
+  assertMoveCount,
+  rebalanceAfterMove,
+  redistributeAllocations,
   freezeSources,
   checkedOutAllocation,
   checkedOutSources,

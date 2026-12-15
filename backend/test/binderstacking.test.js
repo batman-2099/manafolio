@@ -119,6 +119,23 @@ async function main() {
   assert.strictEqual(twinAfter.position, 1000, 'the twin must stay in its own slot');
   console.log('PASS: dropping a copy onto its twin stacks instead of swapping');
 
+  const update = (path, method, body) => fetch(`${base}/api/collection/${path}`, {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const copies = await db.all('SELECT id FROM collection WHERE compartment_id = ?', [pageId]);
+  const printing = { action: 'printing', value: 'Holofoil', foil_treatment: 'surge' };
+  assert.strictEqual((await update(loose, 'PUT', { location_id: null })).status, 200);
+  assert.strictEqual((await update(loose, 'PUT', { compartment_id: pageId })).status, 200);
+  assert.strictEqual((await db.get('SELECT position FROM collection WHERE id = ?', [loose])).position, 1000, 'explicit page moves join the matching stack');
+  assert.strictEqual((await update(loose, 'PUT', { printing: 'Holofoil', notes: 'Rejected' })).status, 409);
+  assert.strictEqual((await update('bulk', 'POST', { ...printing, entry_ids: [loose] })).status, 409);
+  assert.strictEqual((await db.get('SELECT printing FROM collection WHERE id = ?', [loose])).printing, 'Normal');
+  assert.strictEqual((await update('bulk', 'POST', { ...printing, entry_ids: copies.map(copy => copy.id) })).status, 200);
+  assert.strictEqual((await update(loose, 'PUT', { foil_treatment: 'etched' })).status, 409);
+  assert.strictEqual((await db.get('SELECT foil_treatment FROM collection WHERE id = ?', [loose])).foil_treatment, 'surge');
+  assert.strictEqual((await update(loose, 'PUT', { quantity: 4 })).status, 200, 'identical copies still use one stacking pocket');
+  assert.strictEqual((await update(loose, 'PUT', { quantity: 1 })).status, 200);
+
   // Same page with stacking off: the four copies are four cards against capacity.
   await db.run(`UPDATE locations SET allow_stacking = 0 WHERE id = ?`, [locId]);
   const plain = await loadCompartments(db, locId, userId);

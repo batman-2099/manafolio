@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const assert = require('assert');
+const { once } = require('events');
 const { spawnServer, waitForServer, stopServer } = require('./server-helper');
 
 // Isolated temp DB and unique port
@@ -11,20 +12,6 @@ process.env.DB_PATH = tmpDb;
 const projectRoot = path.join(__dirname, '../../../');
 const db = require('../../src/db');
 
-
-async function waitForDatabase() {
-  for (let i = 0; i < 150; i++) {
-    try {
-      const admin = await db.get(`SELECT id FROM users WHERE username = ?`, ['admin']);
-      if (admin) return admin.id;
-    } catch (e) {
-      // retry
-    }
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  throw new Error('Database did not initialize in time');
-}
-
 async function runTests() {
   // Start server preloading scryfall-mock.js
   const mockScript = path.join(__dirname, 'scryfall-mock.js');
@@ -32,13 +19,15 @@ async function runTests() {
   const server = spawnServer(['-r', mockScript, serverScript], {
     env: {
       ...process.env,
-      DB_PATH: tmpDb
+      DB_PATH: tmpDb,
+      DEFAULT_ADMIN_PASSWORD: 'test-admin-password',
+      MOCK_SCRYFALL_HEADERS: 'true'
     }
   });
 
   try {
     const port = await waitForServer(server);
-    const adminId = await waitForDatabase();
+    const { id: adminId } = await db.get("SELECT id FROM users WHERE username = 'admin'");
 
     // Insert a valid session token for authentication
     const token = 'test-token-123';
@@ -56,10 +45,11 @@ async function runTests() {
 
     // F5-TC1: Verify that Scryfall API calls include user-agent headers containing Manafolio
     try {
-      // Note: we can't easily assert on headers since the server handles the call in a separate process,
-      // but if the feature is not implemented, the API call won't happen.
-      // If we query, it should run. If it fails (due to not implemented), assert throws.
-      const searchRes = await fetch(`http://localhost:${port}/api/search?game=mtg&name=Lotus`, { headers: authHeaders });
+      const [observed, searchRes] = await Promise.all([
+        once(server, 'message', { signal: AbortSignal.timeout(5000) }),
+        fetch(`http://localhost:${port}/api/search?game=mtg&name=Lotus`, { headers: authHeaders })
+      ]);
+      assert.match(observed[0].scryfallUserAgent, /Manafolio/);
       assert.strictEqual(searchRes.status, 200);
       const data = await searchRes.json();
       assert.ok(data.length > 0, 'Should return searched cards');
@@ -71,10 +61,7 @@ async function runTests() {
 
     // F5-TC2: Verify that adding a Scryfall-fetched MTG card to collection writes 'mtg' to game column
     try {
-      // 1. Search card to populate card_cache (might return empty since M3 is not implemented)
-      await fetch(`http://localhost:${port}/api/search?game=mtg&name=Lotus`, { headers: authHeaders });
-      
-      // 2. Add card to collection
+      // Use the printing fetched by F5-TC1.
       const addRes = await fetch(`http://localhost:${port}/api/collection`, {
         method: 'POST',
         headers: authHeaders,
@@ -90,7 +77,6 @@ async function runTests() {
       });
       assert.strictEqual(addRes.status, 200);
       
-      // 3. Query DB to verify game value is mtg
       const saved = await db.get(`SELECT * FROM collection WHERE card_id = ?`, ['mtg-lea-232']);
       assert.ok(saved, 'Card must be saved in collection');
       assert.strictEqual(saved.game, 'mtg');
@@ -152,8 +138,6 @@ async function runTests() {
 
     // F5-TC4: Verify that updating sorting rules to MTG WUBRG rebalances positions
     try {
-      const { rebalanceCompartmentPositions } = require('../../src/utils/priceHelpers');
-      
       const locId = (await db.run(
         `INSERT INTO locations (name, type, user_id) VALUES (?, ?, ?)`,
         ['Sort Binder', 'Binder', adminId]
@@ -163,24 +147,28 @@ async function runTests() {
         [locId, 1, 9]
       )).lastID;
 
-      // Seed card_cache so the collection FK (card_id -> card_cache.id) holds.
-      await db.run(`INSERT OR IGNORE INTO card_cache (id, name, game) VALUES (?, ?, ?)`, ['mtg-c1', 'Card 1', 'mtg']);
-      await db.run(`INSERT OR IGNORE INTO card_cache (id, name, game) VALUES (?, ?, ?)`, ['mtg-c2', 'Card 2', 'mtg']);
-
-      // Add dummy cards with out-of-order positions
-      await db.run(
-        `INSERT INTO collection (card_id, quantity, location_id, compartment_id, position, user_id) VALUES (?, ?, ?, ?, ?, ?)`,
-        ['mtg-c1', 1, locId, compId, 2000, adminId]
-      );
-      await db.run(
-        `INSERT INTO collection (card_id, quantity, location_id, compartment_id, position, user_id) VALUES (?, ?, ?, ?, ?, ?)`,
-        ['mtg-c2', 1, locId, compId, 1000, adminId]
-      );
-
-      await rebalanceCompartmentPositions(db, compId);
-      const rows = await db.all(`SELECT position FROM collection WHERE compartment_id = ? ORDER BY position ASC`, [compId]);
-      if (rows.length > 1) {
-        assert.ok(rows[1].position > rows[0].position);
+      for (const [index, color] of ['G', 'R', 'B', 'U', 'W'].entries()) {
+        await db.run('INSERT INTO card_cache (id, name, game, types) VALUES (?, ?, ?, ?)',
+          [`mtg-${color}`, color, 'mtg', JSON.stringify([color])]);
+        await db.run(`INSERT INTO collection (card_id, quantity, location_id, compartment_id, position, user_id)
+          VALUES (?, ?, ?, ?, ?, ?)`, [`mtg-${color}`, color === 'W' ? 2 : 1, locId, compId, (index + 1) * 1000, adminId]);
+      }
+      await db.run(`INSERT INTO collection (card_id, quantity, location_id, compartment_id, position, user_id)
+        VALUES ('mtg-W', 1, ?, ?, 7000, ?)`, [locId, compId, adminId]);
+      const url = `http://localhost:${port}/api/locations/${locId}`;
+      for (const stacking of [false, true]) {
+        const update = await fetch(url, {
+          method: 'PUT', headers: authHeaders,
+          body: JSON.stringify({ sort_order: JSON.stringify([{ by: 'color', dir: 'asc' }]), allow_stacking: stacking })
+        });
+        assert.strictEqual(update.status, 200);
+        const resort = await fetch(`${url}/resort`, { method: 'POST', headers: authHeaders, body: '{}' });
+        assert.strictEqual(resort.status, 200);
+        const rows = await db.all('SELECT card_id, position FROM collection WHERE compartment_id = ? ORDER BY position, id', [compId]);
+        assert.deepStrictEqual(rows.map(row => row.card_id), ['mtg-W', 'mtg-W', 'mtg-U', 'mtg-B', 'mtg-R', 'mtg-G']);
+        assert.deepStrictEqual(rows.map(row => row.position), stacking
+          ? [1000, 1000, 2000, 3000, 4000, 5000]
+          : [1000, 3000, 4000, 5000, 6000, 7000]);
       }
       console.log('PASS: F5-TC4');
     } catch (err) {

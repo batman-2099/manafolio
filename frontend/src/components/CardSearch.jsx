@@ -12,7 +12,7 @@ import { getCardDisplayName } from '../utils/langHelper';
 import { useMultiSelect } from '../utils/useMultiSelect';
 import { CONDITIONS, getPrintings, decodePrinting, encodePrinting } from '../utils/cardOptions';
 import { langName, isEnglish, displayName, translatedName, setReference, setCode, getLanguagesForGame } from '../utils/languages';
-import { defaultGame, gameLabel } from '../utils/games';
+import { gameLabel } from '../utils/games';
 import CardImage from './CardImage';
 import { useT } from '../utils/i18n';
 import { readProgressStream } from '../utils/importStream';
@@ -22,23 +22,18 @@ import { useReverseTokenPrompt } from '../utils/useReverseTokenPrompt';
 import { isMtgToken, pairedCardName } from '../utils/tokenFaces';
 
 const CSV_FIELDS = [
-  ['name', 'csvMapping.name', ['name', 'card name', 'card']],
-  ['quantity', 'csvMapping.quantity', ['quantity', 'count', 'qty']],
-  ['set_code', 'csvMapping.setCode', ['set id', 'set code', 'set', 'edition']],
-  ['collector_number', 'csvMapping.collectorNumber', ['card number', 'collector number', 'number']],
-  ['condition', 'csvMapping.condition', ['condition']],
-  ['printing', 'csvMapping.printing', ['printing', 'foil']],
-  ['foil_treatment', 'csvMapping.foilTreatment', ['foil treatment', 'foil type']],
-  ['language', 'csvMapping.language', ['language']],
-  ['purchase_price', 'csvMapping.purchasePrice', ['purchase price', 'price']],
-  ['card_id', 'csvMapping.cardId', ['card id', 'id']],
-  ['reverse_card_id', 'token.reverse', ['reverse card id', 'reverse_card_id']]
+  ['name', 'csvMapping.name'],
+  ['quantity', 'csvMapping.quantity'],
+  ['set_code', 'csvMapping.setCode'],
+  ['collector_number', 'csvMapping.collectorNumber'],
+  ['condition', 'csvMapping.condition'],
+  ['printing', 'csvMapping.printing'],
+  ['foil_treatment', 'csvMapping.foilTreatment'],
+  ['language', 'csvMapping.language'],
+  ['purchase_price', 'csvMapping.purchasePrice'],
+  ['card_id', 'csvMapping.cardId'],
+  ['reverse_card_id', 'token.reverse']
 ];
-
-const suggestedCsvMapping = (headers) => Object.fromEntries(CSV_FIELDS.map(([field, , names]) => [
-  field,
-  headers.find(header => names.includes(header.toLowerCase())) || ''
-]));
 
 function ImportLog({ entries }) {
   const { t, locale } = useT();
@@ -92,7 +87,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
   const [query, setQuery] = useState('');
   const [numberQuery, setNumberQuery] = useState('');
   const [setCodeQuery, setSetCodeQuery] = useState('');
-  const game = defaultGame();
+  const game = 'mtg';
   // Which language's printings to search.
   const [searchLang, setSearchLang] = useState('en');
   const [cards, setCards] = useState([]);
@@ -156,6 +151,9 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
   const importCommitting = useRef(false);
   const importFileReader = useRef(null);
   const importLogId = useRef(0);
+  // App remounts on session changes, but fetch reads the token before the storage event can arrive.
+  const [sessionToken] = useState(() => localStorage.getItem('manafolio_token'));
+  const sameSession = () => sessionToken === localStorage.getItem('manafolio_token');
 
   useLayoutEffect(() => {
     const guard = () => {
@@ -176,7 +174,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
     };
   }, [navigationGuardRef, showToast, t]);
 
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     // Aborting disconnects the observer; it cannot roll back a committed import.
     importRequest.current?.abort();
     importFileReader.current?.abort();
@@ -566,10 +564,9 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
           return;
         }
         const matches = await res.json();
-        const exact = matches.filter(c => paired
-          ? String(c.number).replace(/^0+(?=\d)/, '') === faceNumber.replace(/^0+(?=\d)/, '')
-          : String(c.number) === faceNumber || parseInt(c.number, 10) === parseInt(faceNumber, 10));
-        const hit = exact.length === 1 ? exact[0] : (!paired && matches.length === 1 ? matches[0] : null);
+        const requested = faceNumber.replace(/^0+(?=\d)/, '');
+        const exact = matches.filter(c => String(c.number ?? '').replace(/^0+(?=\d)/, '') === requested);
+        const hit = exact.length === 1 ? exact[0] : null;
 
         if (paired && (!hit || !isMtgToken(hit) || faces.some(face => face.id === hit.id))) {
           showToast(t('search.rapidPairError'), 'error');
@@ -830,7 +827,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
 
   const handleImportFile = (event, format) => {
     const file = event.target.files[0];
-    if (!file || importingText) return;
+    if (!file || importingText || importRequest.current || !sameSession()) return;
     const reader = new FileReader();
     const controller = new AbortController();
     importFileReader.current = reader;
@@ -840,21 +837,21 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
     setImportLog([]);
     reader.onload = async () => {
       try {
+        if (controller.signal.aborted || !sameSession()) return;
         const text = String(reader.result || '');
         const response = await fetch('/api/import/preview', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
-          body: JSON.stringify({ format, data: text })
+          body: JSON.stringify({ format, data: text, suggestMapping: format === 'internal' })
         });
         const summary = await response.json();
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || !sameSession()) return;
         const preview = { ...summary, text, filename: file.name, listType };
         if (format === 'internal') {
           setCsvPreview({
             ...preview,
             errors: response.ok ? summary.errors || [] : [summary.error || t('settings.importFailed', { error: '' })],
-            mapping: suggestedCsvMapping(summary.headers || []),
             stale: !response.ok,
             previewError: null
           });
@@ -863,7 +860,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
           setManaBoxPreview(preview);
         }
       } catch (error) {
-        if (!controller.signal.aborted) showToast(error.message || t('settings.importFailed', { error: '' }), 'error');
+        if (!controller.signal.aborted && sameSession()) showToast(error.message || t('settings.importFailed', { error: '' }), 'error');
       } finally {
         if (!controller.signal.aborted) setImportingText(false);
         if (importRequest.current === controller) importRequest.current = null;
@@ -872,7 +869,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
     };
     reader.onerror = () => {
       if (!controller.signal.aborted) {
-        showToast(t('settings.errReadFile'), 'error');
+        if (sameSession()) showToast(t('settings.errReadFile'), 'error');
         setImportingText(false);
       }
       if (importRequest.current === controller) importRequest.current = null;
@@ -883,7 +880,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
   };
 
   const refreshCsvPreview = async () => {
-    if (!csvPreview || importingText || importRequest.current) return;
+    if (!csvPreview || importingText || importRequest.current || !sameSession()) return;
     const controller = new AbortController();
     importRequest.current = controller;
     setImportingText(true);
@@ -896,7 +893,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
         body: JSON.stringify({ format: 'internal', data: csvPreview.text, mapping: csvPreview.mapping })
       });
       const summary = await response.json();
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !sameSession()) return;
       if (!response.ok) throw new Error(summary.error || t('settings.importFailed', { error: '' }));
       setCsvPreview(preview => ({
         ...preview,
@@ -906,7 +903,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
         previewError: null
       }));
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && sameSession()) {
         const message = error.message || t('settings.importFailed', { error: '' });
         setCsvPreview(preview => ({ ...preview, stale: true, previewError: message }));
       }
@@ -927,7 +924,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
   };
 
   const commitImport = async (format, preview) => {
-    if (!preview || importingText || importRequest.current || (format === 'internal' && (preview.stale || preview.errors.length))) return;
+    if (!preview || importingText || importRequest.current || !sameSession() || (format === 'internal' && (preview.stale || preview.errors.length))) return;
     const controller = new AbortController();
     importRequest.current = controller;
     importCommitting.current = true;
@@ -948,7 +945,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
         incomplete: t('importLog.incomplete'),
         invalid: t('importLog.invalid')
       });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !sameSession()) return;
       if (!data.summary || typeof data.summary !== 'object' || Array.isArray(data.summary)) throw new Error(t('importLog.invalid'));
       appendImportLog({ stage: 'complete' });
       setCsvPreview(null);
@@ -956,7 +953,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
       setImportSummary({ ...data.summary, filename: preview.filename });
       onAddSuccess();
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && sameSession()) {
         appendImportLog({ stage: 'failed', error: error.message || t('settings.importFailed', { error: '' }) });
       }
     } finally {

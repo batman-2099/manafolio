@@ -386,7 +386,7 @@ jobs:
 
   publish:
     needs: server
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -226,7 +226,7 @@ const CERTIFICATE = {
       [number, JSON.stringify({ PSACert: { ...CERTIFICATE.PSACert, CertNumber: number, Brand: brand, Subject: subject, CardNumber: '1' } })]);
   }
   const app = express();
-  app.use((req, _res, next) => { req.user = { id: user.id }; next(); });
+  app.use((req, _res, next) => { req.user = { id: user.id, psa_api_token: 'bad' }; next(); });
   app.use('/api', require('../src/routes/collection'));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}/api/collection/cert`;
@@ -238,7 +238,12 @@ const CERTIFICATE = {
     assert.strictEqual(body.cert.grade, 9);
     assert.strictEqual(body.candidates[0].id, 'mtg-cert-match');
     assert.strictEqual((await fetch(`${base}/66666666`)).status, 400);
+    failWith(401);
+    const denied = await fetch(`${base}/11111111`);
+    assert.strictEqual(denied.status, 401);
+    assert.strictEqual(denied.headers.get('X-Credential-Error'), '1', 'a bad PSA token is not a failed Manafolio session');
   } finally {
+    psaApi.client.get = realGet;
     scryfall.searchCards = originalSearch;
     await new Promise(resolve => server.close(resolve));
   }

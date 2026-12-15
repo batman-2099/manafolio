@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const db = require('../db');
 const { authenticateToken, authLimiter } = require('../middleware/auth');
-const { verifyPassword, generateSession, sanitizeUser } = require('../utils/authHelpers');
+const { verifyPassword, createLocalUser, generateSession, sanitizeUser } = require('../utils/authHelpers');
 const oidc = require('../utils/oidc');
 const nativeAuth = require('../utils/nativeAuth');
 const themes = require('../../../shared/themes.json');
@@ -292,44 +292,21 @@ router.post('/register', authLimiter, async (req, res) => {
   if (!REGISTRATION_ENABLED) {
     return res.status(403).json({ error: 'Registration is disabled. Ask an administrator for an account.' });
   }
-  const { username, password } = req.body || {};
-  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
-    return res.status(400).json({ error: 'Username and password are required' });
-  }
-
-  const cleanUsername = username.trim().toLowerCase();
-  if (cleanUsername.length < 3) {
-    return res.status(400).json({ error: 'Username must be at least 3 characters' });
-  }
-  if (password.length < 8) {
-    return res.status(400).json({ error: 'Password must be at least 8 characters' });
-  }
 
   try {
-    const existingUser = await db.get(`SELECT id FROM users WHERE username = ?`, [cleanUsername]);
-    if (existingUser) {
-      return res.status(400).json({ error: 'Username is already taken' });
-    }
-
-    const passwordHash = db.hashPassword(password);
-    const shareToken = crypto.randomBytes(16).toString('hex');
-
-    const result = await db.run(`
-      INSERT INTO users (username, password_hash, role, share_token, share_enabled)
-      SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users)
-    `, [cleanUsername, passwordHash, 'member', shareToken, 0]);
-    if (!result.changes) {
+    const registration = await db.withTransaction(async () => {
+      if (!await db.get('SELECT 1 FROM users LIMIT 1')) return null;
+      const account = await createLocalUser(req.body || {}, 'member');
+      if (account.error) return account;
+      const token = await generateSession(account.id);
+      const user = await db.get('SELECT * FROM users WHERE id = ?', [account.id]);
+      return { token, user: sanitizeUser(user) };
+    });
+    if (!registration) {
       return res.status(403).json({ error: 'Create the owner account before registering members.' });
     }
-
-    const token = await generateSession(result.lastID);
-    const user = await db.get(`SELECT * FROM users WHERE id = ?`, [result.lastID]);
-
-    res.status(201).json({
-      message: 'Registration successful',
-      token,
-      user: sanitizeUser(user)
-    });
+    if (registration.error) return res.status(400).json(registration);
+    res.status(201).json({ message: 'Registration successful', ...registration });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to register' });
@@ -439,12 +416,12 @@ router.delete('/api-key', authenticateToken, async (req, res) => {
 // Update settings (password, sharing)
 router.put('/settings', authenticateToken, async (req, res) => {
   const { current_password, password, share_enabled, share_locations, regenerate_share_token, psa_api_token } = req.body || {};
-  if (password !== undefined) {
-    if (typeof password !== 'string' || password.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters' });
-    }
-    if (typeof current_password !== 'string' || !current_password) {
-      return res.status(401).json({ error: 'Current password is incorrect' });
+  if (password !== undefined && (typeof password !== 'string' || password.length < 8)) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters' });
+  }
+  for (const flag of [share_enabled, share_locations, regenerate_share_token]) {
+    if (flag !== undefined && typeof flag !== 'boolean') {
+      return res.status(400).json({ error: 'Sharing settings must be booleans' });
     }
   }
   if (psa_api_token !== undefined && typeof psa_api_token !== 'string') {
@@ -463,8 +440,8 @@ router.put('/settings', authenticateToken, async (req, res) => {
           WHERE u.id = ? AND s.token = ? AND s.expires_at > DATETIME('now')
         `, [req.user.id, token]);
         if (!currentUser) throw Object.assign(new Error('Invalid or expired session token.'), { status: 401 });
-        if (!verifyPassword(current_password, currentUser.password_hash)) {
-          throw Object.assign(new Error('Current password is incorrect'), { status: 401 });
+        if (typeof current_password !== 'string' || !current_password || !verifyPassword(current_password, currentUser.password_hash)) {
+          return null;
         }
         updates.password_hash = db.hashPassword(password);
         await db.run(`DELETE FROM sessions WHERE user_id = ? AND token <> ?`, [req.user.id, token]);
@@ -480,6 +457,9 @@ router.put('/settings', authenticateToken, async (req, res) => {
       }
       return db.get(`SELECT * FROM users WHERE id = ?`, [req.user.id]);
     });
+    if (updatedUser === null) {
+      return res.set('X-Credential-Error', '1').status(401).json({ error: 'Current password is incorrect' });
+    }
     res.json({
       message: 'Settings updated successfully',
       user: sanitizeUser(updatedUser)
