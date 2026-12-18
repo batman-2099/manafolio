@@ -68,6 +68,9 @@ if (!process.versions.electron) {
           await Promise.race([
             (async () => {
               await window.loadURL(url);
+              // Hidden windows update activeElement but suppress native focusin/focusout events.
+              window.webContents.debugger.attach();
+              await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
               const results = await window.webContents.executeJavaScript(`(async () => {
                 let fail;
                 const unexpected = new Promise((_, reject) => { fail = reject; });
