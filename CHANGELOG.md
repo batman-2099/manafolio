@@ -2,8 +2,12 @@
 
 Release history starts with Manafolio 2.0.
 
-## Unreleased
+## 2.11.0 — 2026-12-18
 
+- Show selected cards hidden by filters and let users review bulk metadata changes before applying them.
+- Improve mobile navigation, keyboard access, form feedback, and price and finish labels across collections, decks, and storage.
+- Refresh available AI models from the connected provider in Settings without changing the saved selection. Update the bundled Codex client to 0.174.0 and warn when AI deck building has too few lands available.
+- Preserve physical copy positions, deck sources, and paired tokens. Improve recovery from scanner and editor failures and strengthen account restore and session handling.
 - Protect manual binder placements and stacked-card deletion; preserve complete preconstructed imports and localized public searches.
 - Make owner setup and password-based session issuance atomic, and correct catalog gap detection and page validation.
 - Improve accent indicator contrast and verify container startup and release-alias policy.
