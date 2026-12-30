@@ -83,6 +83,9 @@ export async function runUiDeckRegressions() {
       createdBody = JSON.parse(options.body);
       return response(createFails ? { error: 'Fixture creation failure' } : { id: 7 }, createFails ? 503 : 200);
     }
+    if (url === '/api/cards/related-tokens') return response({ tokens: [
+      { id: 'sample-token', name: 'Sample Goblin', owned: false, locations: [], source_cards: [{ name: 'Sample creator' }, { name: 'Second creator' }] },
+    ] });
     if (url === '/api/decks') return response([deck]);
     if (url === '/api/decks/7') { detailRequests++; return response(detailFails ? { error: 'Fixture detail failure' } : deck, detailFails ? 503 : 200); }
     if (url === '/api/decks/7/cards/fixture/sources') return response({ sources: locations[0].locations.map(location => ({ ...location, available: 2, quantity: 2 })) });
@@ -147,6 +150,12 @@ export async function runUiDeckRegressions() {
       locations.push({ card_id: id, missing: 0, locations: [{ ...locations[0].locations[0], position, compartment_display: page }] });
       return { ...card, id, name: id, cmc: [0, 7, null, 9][index] };
     });
+    deck.cards = [{ ...card, id: 'mtg-11111111-1111-1111-1111-111111111111' }];
+    await click([...host.querySelectorAll('button')].find(element => element.textContent.trim() === deck.name));
+    await click([...host.querySelectorAll('.deck-secondary-tools button')].find(el => el.textContent.trim() === `${en['tokens.title']} (1)`));
+    assert(document.activeElement.textContent === en['tokens.title'] && document.activeElement.closest('section').textContent.includes('Sample Goblin'),
+      'the tool counts distinct token references and moves focus to the token section');
+    await click(button('deck.backToDecks'));
     deck.cards = [card, ...sortCards];
     await click([...host.querySelectorAll('button')].find(element => element.textContent.trim() === deck.name));
     const storedLabel = `Sample binder · Page 2 · ${en['loc.slotNumber'].replace('{n}', 7)}`;

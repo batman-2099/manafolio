@@ -529,8 +529,6 @@ button, input, select, textarea {
 .search-destination select { max-width: 20rem; }
 .search-destination p { color: var(--text-secondary); max-width: 65ch; }
 .ci-image-col .btn { font-size: 0.875rem; min-height: 44px; }
-.related-tokens-compact .related-token-list { display: grid; gap: var(--space-3); }
-.related-tokens-compact .related-token-item { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--space-3); align-items: start; }
 .storage-workspace-toolbar { gap: var(--space-3); }
 .storage-workspace-identity .sub-nav-tabs { width: auto; }
 .storage-workspace-identity .sub-nav-tab { min-height: 44px; padding: var(--space-2) var(--space-3); }
@@ -555,8 +553,6 @@ button, input, select, textarea {
   .storage-page-nav { flex-basis: 100%; }
   .storage-page-nav select { flex: 1; }
 }
-.related-tokens-compact .related-token-art { width: 76px; padding: 0; background: transparent; border: 0; color: var(--text-primary); cursor: pointer; }
-.related-tokens-compact .related-token-art img { width: 100%; }
 @media (max-width: 768px) {
   .search-sets-field { grid-column: 1 / -1; }
   .card-search :is(input:not([type="checkbox"]), select, button) { min-height: 44px; }

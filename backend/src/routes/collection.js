@@ -999,49 +999,50 @@ router.post('/cards/related-tokens', async (req, res) => {
       const names = [...new Set(tokens.flatMap(token => [token.name, token.name.split(' // ')[0]]))];
       const rows = await db.all(`
         SELECT c.id AS entry_id, c.card_id AS front_card_id, c.reverse_card_id, c.quantity,
-               cc.id AS card_id, cc.name, cc.image_url, cc.set_id, l.name AS location_name, l.type AS location_type,
-               l.id AS location_id, cp.idx, cp.label, c.position
+               cc.id AS card_id, cc.name, cc.image_url, cc.set_id, cc.number, other.name AS other_face_name,
+               l.name AS location_name, l.type AS location_type, l.id AS location_id, cp.idx, cp.label, c.position
         FROM collection c
         JOIN card_cache cc ON (cc.id = c.card_id OR cc.id = c.reverse_card_id) AND cc.game = 'mtg'
+        LEFT JOIN card_cache other ON other.id = CASE WHEN cc.id = c.card_id THEN c.reverse_card_id ELSE c.card_id END
         LEFT JOIN compartments cp ON cp.id = c.compartment_id
         LEFT JOIN locations l ON l.id = COALESCE(cp.location_id, c.location_id)
-          AND l.user_id = c.user_id AND l.inventory_type = 'collection'
+          AND l.user_id = c.user_id AND l.inventory_type = 'collection' AND c.list_type = 'collection'
         WHERE c.user_id = ? AND c.list_type = ? AND c.quantity > 0
           AND COALESCE(c.missing, 0) = 0
           AND cc.name COLLATE NOCASE IN (${names.map(() => '?').join(',')})
         ORDER BY l.name, cp.idx, c.position, c.card_id
       `, [req.user.id, inventoryType, ...names]);
       for (const token of byId.values()) {
-        const matches = rows.filter(row => [token.name.toLowerCase(), token.name.split(' // ')[0].toLowerCase()].includes(row.name.toLowerCase()));
+        const name = token.name.toLowerCase();
+        const matchNames = [name, name.split(' // ')[0]];
+        const matches = rows.filter(row => matchNames.includes(row.name.toLowerCase()));
         if (!matches.length) continue;
         const preferred = commanderSet
           ? matches.filter(row => [commanderSet, `t${commanderSet}`].includes(row.set_id?.toLowerCase()))
           : [];
         const pool = preferred.length ? preferred : matches;
         const selected = pool.find(row => row.card_id === token.id) || pool[0];
+        token.owned = true;
         token.matched_card_id = selected.card_id;
-        token.image_url = selected.image_url;
         token.source_entry_id = selected.entry_id;
-        const ownedEntries = [...new Map(matches.map(row => [row.entry_id, row])).values()];
-        token.owned_qty = ownedEntries.reduce((sum, row) => sum + row.quantity, 0);
-        token.owned_entries = ownedEntries.map(row => ({
+        // Both faces can match a name. Count the entry once, keeping the selected face for the default source.
+        const entries = new Map();
+        for (const row of matches) {
+          if (!entries.has(row.entry_id) || row.card_id === token.id) entries.set(row.entry_id, row);
+        }
+        entries.set(selected.entry_id, selected);
+        token.owned_entries = Array.from(entries.values(), row => ({
           entry_id: row.entry_id, card_id: row.card_id, front_card_id: row.front_card_id,
           reverse_card_id: row.reverse_card_id, quantity: row.quantity,
-          location_id: inventoryType === 'collection' ? row.location_id : null,
-          location_name: inventoryType === 'collection' ? row.location_name : null,
-          compartment_display: inventoryType === 'collection' && row.location_id && row.idx != null ? compartmentLabel(row, row.location_type) : null,
-          position: inventoryType === 'collection' && row.location_id ? row.position : null,
+          image_url: row.image_url, set_id: row.set_id, number: row.number, other_face_name: row.other_face_name,
+          location_id: row.location_id, location_name: row.location_name,
+          compartment_display: row.location_id && row.idx != null ? compartmentLabel(row, row.location_type) : null,
+          position: row.location_id ? row.position : null,
         }));
-        token.owned = true;
-        for (const row of new Map(pool.map(row => [row.entry_id, row])).values()) {
-          if (inventoryType === 'collection') {
-            token.locations.push({
-              location_name: row.location_name,
-              compartment_display: row.location_id && row.idx != null
-                ? compartmentLabel(row, row.location_type) : null,
-              position: row.location_id ? row.position : null,
-            });
-          }
+        token.owned_qty = token.owned_entries.reduce((sum, entry) => sum + entry.quantity, 0);
+        if (inventoryType === 'collection') {
+          token.locations = token.owned_entries.map(({ location_name, compartment_display, position, quantity }) =>
+            ({ location_name, compartment_display, position, quantity }));
         }
       }
     }

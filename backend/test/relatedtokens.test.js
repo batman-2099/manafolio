@@ -26,7 +26,7 @@ async function main() {
   const cards = [
     card(1, { all_parts: [part(3), part(4), part(3), part(6, 'combo_piece'), part(6, 'meld_result'), part(6, 'meld_part')] }),
     card(2, { all_parts: [part(3)] }),
-    card(3, { name: 'Soldier', type_line: 'Token Creature — Soldier', oracle_text: 'Vigilance', all_parts: [part(3)],
+    card(3, { name: 'Soldier', type_line: 'Token Creature — Soldier', power: '1', toughness: '2', oracle_text: 'Vigilance', all_parts: [part(3)],
       image_uris: { normal: 'https://cards.scryfall.io/soldier.jpg' }, scryfall_uri: 'https://scryfall.com/card/tst/3' }),
     card(4, { name: 'Day // Night', all_parts: [part(4), part(3)], card_faces: [{ name: 'Day', type_line: 'Token', oracle_text: 'Daybound',
       image_uris: { normal: 'https://cards.scryfall.io/day.jpg' } }, { name: 'Night' }] }),
@@ -34,14 +34,20 @@ async function main() {
     card(7, { name: 'Soldier' }),
     card(10, { all_parts: [3, 4, 8, 9, 11, 12, 13, 14, 15].map(n => part(n)) }),
     ...[8, 9, 11, 12, 13, 15].map(n => card(n)),
-    card(14, { name: 'Soldier' }),
+    card(14, { name: 'Soldier', collector_number: '014a', card_faces: [
+      { name: 'Soldier', type_line: 'Token Creature — Soldier', power: '*', toughness: '0', oracle_text: 'Haste' },
+    ] }),
     card(16, { name: 'Merfolk', layout: 'token', all_parts: [part(3), part(16)] }),
     card(17, { name: 'Merfolk // Soldier', layout: 'double_faced_token', all_parts: [part(3), part(17)] }),
     card(18, { name: 'Helper card', set_name: 'Sample TOKENS', type_line: 'Card', all_parts: [part(3)] }),
   ];
   const expected = { tokens: [
-    { id: cardId(3), name: 'Soldier', image_url: 'https://cards.scryfall.io/soldier.jpg', owned: false, locations: [], source_cards: [{ id: cardId(1), name: 'Card 1' }, { id: cardId(2), name: 'Card 2' }] },
-    { id: cardId(4), name: 'Day // Night', image_url: 'https://cards.scryfall.io/day.jpg', owned: false, locations: [], source_cards: [{ id: cardId(1), name: 'Card 1' }] },
+    { id: cardId(3), name: 'Soldier', image_url: 'https://cards.scryfall.io/soldier.jpg', set_id: 'tst', number: '3',
+      type_line: 'Token Creature — Soldier', power: '1', toughness: '2', oracle_text: 'Vigilance',
+      owned: false, locations: [], source_cards: [{ id: cardId(1), name: 'Card 1' }, { id: cardId(2), name: 'Card 2' }] },
+    { id: cardId(4), name: 'Day // Night', image_url: 'https://cards.scryfall.io/day.jpg', set_id: 'tst', number: '4',
+      type_line: 'Token', power: null, toughness: null, oracle_text: 'Daybound',
+      owned: false, locations: [], source_cards: [{ id: cardId(1), name: 'Card 1' }] },
   ] };
   try {
     await db.initDb();
@@ -75,6 +81,15 @@ async function main() {
           assert.ok(owned_entries.some(entry => entry.entry_id === source_entry_id && entry.card_id === token.matched_card_id));
           assert.strictEqual(owned_qty, owned_entries.reduce((sum, entry) => sum + entry.quantity, 0));
           assert.strictEqual(new Set(owned_entries.map(entry => entry.entry_id)).size, owned_entries.length);
+          if (body.inventory_type === 'arena' || body.inventory_type === 'graveyard') {
+            assert.deepStrictEqual(token.locations, []);
+            for (const entry of owned_entries) {
+              assert.deepStrictEqual([entry.location_id, entry.location_name, entry.compartment_display, entry.position],
+                [null, null, null, null]);
+            }
+          } else {
+            assert.strictEqual(owned_qty, token.locations.reduce((sum, location) => sum + location.quantity, 0));
+          }
         }
         return token;
       });
@@ -160,8 +175,8 @@ async function main() {
     await own(3, 'collection', 1, 2, foreign, foreignRow, 1000);
     await own(4, 'arena', 1, 1, binder, page, 1000);
     await own(8, 'wishlist');
-    await own(9, 'graveyard');
-    await own(7);
+    await own(9, 'graveyard', 1, 1, box, row, 7000);
+    await own(7, 'collection', 2);
     await own(15, 'collection', 1, 1, foreign, foreignRow, 1000);
     for (const list of ['collection', 'arena']) {
       await own(11, list, 1, 2, foreign, foreignRow, 1000);
@@ -169,31 +184,27 @@ async function main() {
       await own(13, list, -1);
     }
     const inventoryBefore = await snapshot();
-    const unowned = n => ({ id: cardId(n), name: cards.find(raw => raw.id === id(n)).name,
-      image_url: n === 3 ? 'https://cards.scryfall.io/soldier.jpg' : n === 4 ? 'https://cards.scryfall.io/day.jpg' : null,
-      source_cards: [{ id: cardId(10), name: 'Card 10' }], owned: false, locations: [] });
+    const unowned = n => ({
+      id: cardId(n), name: cards.find(raw => raw.id === id(n)).name, image_url: null, set_id: 'tst', number: String(n),
+      type_line: null, power: null, toughness: null, oracle_text: null, owned: false, locations: [],
+      ...expected.tokens.find(token => token.id === cardId(n)),
+      ...(n === 14 && { type_line: 'Token Creature — Soldier', power: '*', toughness: '0', oracle_text: 'Haste', number: '014a' }),
+      source_cards: [{ id: cardId(10), name: 'Card 10' }],
+    });
+    const unassigned = { location_name: null, compartment_display: null, position: null, quantity: 1 };
+    const binderLocation = { location_name: 'Binder', compartment_display: 'Page 2', position: 3000.001, quantity: 1 };
+    const boxLocation = { location_name: 'Box', compartment_display: 'Token Row', position: 7000, quantity: 1 };
     const physical = [3, 4, 8, 9, 11, 12, 13, 14, 15].map(unowned);
-    physical[0] = { ...physical[0], owned: true, locations: [
-      { location_name: null, compartment_display: null, position: null },
-      { location_name: null, compartment_display: null, position: null },
-      { location_name: 'Binder', compartment_display: 'Page 2', position: 3000.001 },
-      { location_name: 'Box', compartment_display: 'Token Row', position: 7000 },
-    ] };
-    physical[0].matched_card_id = cardId(3);
-    physical[7] = { ...physical[7], owned: true, matched_card_id: cardId(3),
-      image_url: 'https://cards.scryfall.io/soldier.jpg', locations: physical[0].locations };
-    physical[8] = { ...physical[8], owned: true, locations: [
-      { location_name: null, compartment_display: null, position: null },
-    ] };
-    physical[8].matched_card_id = cardId(15);
-    physical[8].image_url = '';
+    physical[0] = { ...physical[0], owned: true, matched_card_id: cardId(3),
+      locations: [unassigned, { ...unassigned, quantity: 2 }, binderLocation, boxLocation] };
+    physical[7] = { ...physical[7], owned: true, matched_card_id: cardId(3), locations: physical[0].locations };
+    physical[8] = { ...physical[8], owned: true, matched_card_id: cardId(15), locations: [unassigned] };
     assert.deepStrictEqual(await request({ card_ids: [cardId(10)] }), { tokens: physical },
       'physical ownership matches names across printings while preserving user and quantity scopes');
     assert.deepStrictEqual(await request({ card_ids: [cardId(10)], inventory_type: 'collection' }), { tokens: physical });
     const arena = [3, 4, 8, 9, 11, 12, 13, 14, 15].map(unowned);
     arena[1].owned = true;
     arena[1].matched_card_id = cardId(4);
-    arena[1].image_url = 'https://cards.scryfall.io/day.jpg';
     assert.deepStrictEqual(await request({ card_ids: [cardId(10)], inventory_type: 'arena' }), { tokens: arena },
       'Arena ownership is separate and has no physical storage, even on stale located rows');
     const graveyard = await request({ card_ids: [cardId(10)], inventory_type: 'graveyard' });
@@ -204,7 +215,13 @@ async function main() {
     const alternate = (await request({ card_ids: [cardId(1)] })).tokens[0];
     assert.strictEqual(alternate.owned, true);
     assert.strictEqual(alternate.matched_card_id, cardId(7));
-    assert.strictEqual(alternate.image_url, 'https://cards.scryfall.io/owned-soldier.jpg');
+    assert.strictEqual(alternate.image_url, 'https://cards.scryfall.io/soldier.jpg',
+      'a name-only match never substitutes the owned artwork for the reference');
+    await db.run('UPDATE collection SET reverse_card_id = ? WHERE card_id = ?', [cardId(3), cardId(7)]);
+    const paired = (await request({ card_ids: [cardId(1)] })).tokens[0];
+    assert.strictEqual(paired.matched_card_id, cardId(3), 'an exact reverse beats the same-named front');
+    assert.deepStrictEqual(paired.locations, [{ ...unassigned, quantity: 2 }], 'both matching faces count only once');
+    await db.run('UPDATE collection SET reverse_card_id = NULL WHERE card_id = ?', [cardId(7)]);
 
     await own(3, 'collection', 1, 1, binder, page, 3000.001);
     await own(3, 'arena');
@@ -216,13 +233,10 @@ async function main() {
     await db.run(`UPDATE card_cache SET set_id = 'cmdr' WHERE id = ?`, [cardId(7)]);
     const commanderBody = { card_ids: [cardId(1)], commander_card_id: cardId(1) };
     const soldier = { ...expected.tokens[0], owned: true, source_cards: [expected.tokens[0].source_cards[0]] };
-    const binderLocation = { location_name: 'Binder', compartment_display: 'Page 2', position: 3000.001 };
-    const boxLocation = { location_name: 'Box', compartment_display: 'Token Row', position: 7000 };
-    const preferredSoldier = { ...soldier, matched_card_id: cardId(7),
-      image_url: 'https://cards.scryfall.io/owned-soldier.jpg', locations: [boxLocation] };
-    const fallbackSoldier = { ...soldier, matched_card_id: cardId(3), locations: [binderLocation, boxLocation] };
+    const fallbackSoldier = { ...soldier, matched_card_id: cardId(3), locations: [binderLocation, { ...boxLocation, quantity: 2 }] };
+    const preferredSoldier = { ...fallbackSoldier, matched_card_id: cardId(7) };
     assert.deepStrictEqual((await request(commanderBody)).tokens[0], preferredSoldier,
-      'same-set name match beats an exact linked printing from another set, including image and storage');
+      'commander preference selects a source without replacing the reference or hiding other locations');
     assert.deepStrictEqual((await request({ ...commanderBody, inventory_type: 'arena' })).tokens[0],
       { ...preferredSoldier, locations: [] }, 'Arena applies the same preferred set pool without physical storage');
     for (const commander_card_id of [undefined, null, '']) {

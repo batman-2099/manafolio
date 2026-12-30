@@ -901,11 +901,18 @@ async function getRelatedTokens(cardIds) {
   const tokens = await rawCards([...producers.keys()]);
   return [...producers].map(([id, sourceIds]) => {
     const raw = tokens.get(id);
-    const images = raw.image_uris || raw.card_faces?.[0]?.image_uris || {};
+    const face = raw.card_faces?.[0];
+    const images = raw.image_uris || face?.image_uris || {};
     return {
       id: `mtg-${id}`,
       name: raw.name,
       image_url: images.normal || images.large || images.small || null,
+      set_id: raw.set ?? face?.set ?? null,
+      number: raw.collector_number ?? face?.collector_number ?? null,
+      type_line: raw.type_line ?? face?.type_line ?? null,
+      power: raw.power ?? face?.power ?? null,
+      toughness: raw.toughness ?? face?.toughness ?? null,
+      oracle_text: raw.oracle_text ?? face?.oracle_text ?? null,
       source_cards: [...sourceIds].map(sourceId => ({ id: sourceId, name: sources.get(sourceId.slice(4)).name })),
     };
   });

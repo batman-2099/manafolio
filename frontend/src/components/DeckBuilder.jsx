@@ -207,6 +207,8 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   const [activeDeck, setActiveDeck] = useState(null);
   const galleryHeading = useRef(null);
   const editorHeading = useRef(null);
+  const tokenHeading = useRef(null);
+  const [tokenCount, setTokenCount] = useState(null);
   const returnDeckId = useRef(null);
   const [savedEditorState, setSavedEditorState] = useState(null);
   const savedDeckCards = useRef([]);
@@ -2327,6 +2329,14 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                 
                 <section className="glass-panel deck-secondary-tools" aria-labelledby="deck-tools-title">
                   <h2 id="deck-tools-title">{t('deck.tools')}</h2>
+                  {activeDeck.cards.length > 0 && (
+                    <button type="button" className="btn btn-secondary" onClick={() => {
+                      tokenHeading.current.focus({ preventScroll: true });
+                      tokenHeading.current.scrollIntoView({ block: 'center' });
+                    }}>
+                      <Layers size={14} aria-hidden="true" /> {t('tokens.title')}{tokenCount != null && ` (${tokenCount})`}
+                    </button>
+                  )}
                   {['collection', 'graveyard'].includes(activeDeck.inventory_type) && (
                     <div>
                       <button className="btn btn-secondary"
@@ -2605,7 +2615,13 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     })
                   )}
                 </div>
-                <RelatedTokens cardIds={activeDeck.cards.map(card => card.id)} title={t('tokens.title')} inventoryType={activeDeck.inventory_type} commanderCardId={activeDeck.commander_card_id} disabled={hasUnsavedChanges || editorBusy || !!deckDraft} onChanged={deckId => { if (deckId === activeDeck.id) loadDeckDetails(deckId); fetchDecks(); }} />
+                <RelatedTokens key={activeDeck.id} headingRef={tokenHeading} onCountChange={setTokenCount}
+                  cardIds={activeDeck.cards.map(card => card.id)} title={t('tokens.title')} inventoryType={activeDeck.inventory_type}
+                  commanderCardId={activeDeck.commander_card_id} disabled={hasUnsavedChanges || editorBusy || !!deckDraft}
+                  onChanged={deckId => {
+                    if (deckId === activeDeck.id) loadDeckDetails(deckId, 'inspector.addedToDeck');
+                    fetchDecks();
+                  }} />
               </div>
             </div>
           </div>

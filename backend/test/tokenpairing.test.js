@@ -38,7 +38,9 @@ async function testTokenPairing() {
     };
     const location = (await db.run(`INSERT INTO locations (name, type, sort_order, user_id) VALUES ('Token binder', 'Binder', 'custom', 1)`)).lastID;
     const page = (await db.run(`INSERT INTO compartments (location_id, idx, capacity) VALUES (?, 1, 9)`, [location])).lastID;
-    scryfall.getRelatedTokens = async () => [{ id: cardId(2), name: 'Soldier', image_url: null, source_cards: [] }];
+    scryfall.getRelatedTokens = async () => [2, 1].map(n => ({
+      id: cardId(n), name: names[n - 1], image_url: null, source_cards: [],
+    }));
     const app = express();
     app.use(express.json());
     app.use('/api/shared', require('../src/routes/shared'));
@@ -68,12 +70,20 @@ async function testTokenPairing() {
     assert.ok((await request('/search?scope=collection&name=Soldier')).some(card => card.id === cardId(2)));
     const snapshot = await request('/collection/offline-snapshot');
     assert.strictEqual(snapshot.cards[0].reverse_name, 'Soldier');
-    const related = (await request('/cards/related-tokens', 'POST', { card_ids: [cardId(4)] })).tokens[0];
-    assert.strictEqual(related.matched_card_id, cardId(2));
-    assert.strictEqual(related.source_entry_id, added.id);
-    assert.strictEqual(related.owned_qty, 2);
-    assert.strictEqual(related.owned_entries[0].entry_id, added.id);
-    assert.strictEqual(related.owned_entries[0].location_name, 'Token binder');
+    const { tokens } = await request('/cards/related-tokens', 'POST', { card_ids: [cardId(4)] });
+    assert.deepStrictEqual(tokens.map(token => token.matched_card_id), [cardId(2), cardId(1)]);
+    for (const token of tokens) {
+      const front = token.id === cardId(1);
+      assert.strictEqual(token.source_entry_id, added.id);
+      assert.strictEqual(token.image_url, null);
+      assert.strictEqual(token.owned_qty, 2);
+      assert.deepStrictEqual(token.owned_entries, [{
+        entry_id: added.id, card_id: token.id, front_card_id: cardId(1), reverse_card_id: cardId(2), quantity: 2,
+        image_url: front ? 'https://example.invalid/0.jpg' : 'https://example.invalid/1.jpg',
+        set_id: front ? 'pair' : 'other', number: front ? '1' : '2', other_face_name: front ? 'Soldier' : 'Goblin',
+        location_id: location, location_name: 'Token binder', compartment_display: 'Page 1', position: rows[0].position,
+      }]);
+    }
     await request(`${entryUrl}/place`, 'POST', { compartment_id: page, slot: 8 });
     const stats = await request('/stats');
     for (const [entry] of [stats.topValuable, stats.recentAdditions]) {

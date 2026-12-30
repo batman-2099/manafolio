@@ -797,7 +797,7 @@ In Table view, **Color Identity** shows card-copy counts for white, blue, black,
 
 **Missing cards** appears in red in both Grid and Table view when required copies are unavailable, even if the deck has reached its target size. Physical decks exclude archived copies and other decks' reservations; Arena decks use Arena ownership only; Graveyard decks use archived copies only. A checked-out Physical deck keeps its Return action and reservations, but archived or missing reserved copies still show **Missing cards**. Use the matching status filter to find affected decks; the target-reached filter excludes them.
 
-An open deck keeps **Save** and its play/return action beside the deck name. **Add Cards to Deck**, **Deck Cards**, and **Tokens** come first. Choose **Deck tools** to jump to the remaining actions and overview below the cards. This area includes statistics, description, commander, private notes, sleeves, card back, and wins/losses. Some charts appear only when the deck contains relevant cards.
+An open deck keeps **Save** and its play/return action beside the deck name. **Deck tools** appears above the overview and card editor. Choose **Tokens** there to jump past **Deck Cards** to the token list. The overview includes statistics, description, commander, private notes, sleeves, card back, and wins/losses. Select a nonempty bar in **Mana Cost Curve** to see the matching cards and quantities.
 
 Below Description, the summary panel groups **Supertype Breakdown**, **Color & Land Distribution**, **Containers needed**, and **Deck Health & Rules**. Labeled, color-coded bars show exact counts relative to the deck's total card count; multicolor cards can contribute to more than one color. The panel stacks on phones. For Physical decks, **Containers needed** lists source containers, Unassigned Pile, and unavailable-copy counts from the saved pull-list plan (reserved locations when checked out). Save draft changes to refresh it; Arena decks have no physical-container list.
 
@@ -1016,11 +1016,11 @@ Arena and Graveyard decks cannot be checked out, even if a checkout control is v
 
 ### Check related tokens
 
-1. Open the deck and scroll below **Deck Cards** to **Tokens**.
-2. Read each token's ownership status and **Created by:** card names.
-3. For owned Physical tokens, use the shown container/page/slot or Unassigned Pile location to find them. Arena token status is separate and does not display Physical locations.
-4. Open a token's artwork to **Add to Deck** or **Add one copy to container…**. Each selection adds one copy. Deck additions require owned copies and follow the destination deck's normal rules; adding to a container creates a new inventory copy, rather than moving an existing one. Arena does not offer physical containers.
-5. Save pending deck edits before adding from its token viewer. If lookup or an addition fails, retry; the viewer keeps the error visible.
+1. Open **Deck tools → Tokens** or scroll below **Deck Cards**. The shortcut counts distinct token references, not owned copies.
+2. Filter by **All**, **Owned**, or **Not owned**. In Graveyard the filters refer to archived copies. Each row shows the reference artwork, available stats and which cards create the token. Ownership totals include name matches, not just exact printings.
+3. Choose **View details** to read the reference rules. For a name-only match, compare **Reference token** with **Selected printing** before using it. Changing **Physical source** changes the selected artwork. Check the quantity, container, page, slot and other face when available.
+4. Choose a destination in the same inventory. Selecting it does not save anything. **Add one copy to deck** uses the selected owned printing and follows normal deck rules. **Add one copy to container** creates a new inventory copy, not a move. Review the reverse face if prompted. Arena does not offer physical containers.
+5. Save pending deck edits before adding from the viewer. If lookup or an addition fails, retry; the viewer keeps the error visible.
 
 **Expected result:** related-token references and inventory information, with explicit actions to save copies. The panel does not promise how many token copies a game will require. An empty result means no related tokens were returned, not a general ruling on every possible card interaction.
 
