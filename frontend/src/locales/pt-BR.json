@@ -162,6 +162,7 @@
   "relatedTokens.archived": "No Cemitério",
   "relatedTokens.notArchived": "Fora do Cemitério",
   "relatedTokens.reverse": "Outra face",
+  "relatedTokens.alsoNeeded": "Também usada por este deck",
   "relatedTokens.ownedFilter": "Possuídas",
   "relatedTokens.missingFilter": "Não possuídas",
   "relatedTokens.deckEmpty": "Nenhuma ficha relacionada às cartas deste deck foi encontrada.",

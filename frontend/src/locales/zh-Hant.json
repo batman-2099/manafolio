@@ -162,6 +162,7 @@
   "relatedTokens.archived": "在墳墓場中",
   "relatedTokens.notArchived": "不在墳墓場中",
   "relatedTokens.reverse": "另一面",
+  "relatedTokens.alsoNeeded": "此套牌也會用到這一面",
   "relatedTokens.ownedFilter": "已擁有",
   "relatedTokens.missingFilter": "未擁有",
   "relatedTokens.deckEmpty": "找不到與此套牌中的卡牌相關的衍生物。",

@@ -162,6 +162,7 @@
   "relatedTokens.archived": "무덤에 있음",
   "relatedTokens.notArchived": "무덤에 없음",
   "relatedTokens.reverse": "반대쪽 면",
+  "relatedTokens.alsoNeeded": "이 덱에서 이 면도 사용",
   "relatedTokens.ownedFilter": "보유",
   "relatedTokens.missingFilter": "미보유",
   "relatedTokens.deckEmpty": "이 덱의 카드와 관련된 토큰을 찾지 못했습니다.",

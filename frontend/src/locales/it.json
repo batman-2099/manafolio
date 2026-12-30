@@ -162,6 +162,7 @@
   "relatedTokens.archived": "Nel Cimitero",
   "relatedTokens.notArchived": "Non presente nel Cimitero",
   "relatedTokens.reverse": "Altra faccia",
+  "relatedTokens.alsoNeeded": "Usata anche da questo mazzo",
   "relatedTokens.ownedFilter": "Possedute",
   "relatedTokens.missingFilter": "Non possedute",
   "relatedTokens.deckEmpty": "Non sono state trovate pedine associate alle carte di questo mazzo.",

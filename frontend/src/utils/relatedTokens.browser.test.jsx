@@ -25,12 +25,12 @@ export async function runRelatedTokenRegressions() {
     if (url.startsWith('/api/sets?')) return response([]);
     if (url === '/api/cards/related-tokens') {
       const entries = [
-        { entry_id: 42, card_id: matched, front_card_id: id, reverse_card_id: matched, other_face_name: 'Sample Soldier', quantity: 3, location_name: 'Sample box', position: 7000, set_id: 'ttst', number: '2', image_url: '/logo.svg?matched' },
-        { entry_id: 43, card_id: 'alternate', quantity: 1, location_name: 'Sample box', position: 8000, set_id: 'alt', number: '01a', image_url: '/logo.svg?alternate' },
+        { entry_id: 42, card_id: matched, front_card_id: 'soldier', reverse_card_id: matched, other_face_name: 'Sample Soldier', quantity: 3, location_name: 'Sample box', position: 7000, set_id: 'ttst', number: '2', image_url: '/logo.svg?matched' },
+        { entry_id: 43, card_id: 'alternate', front_card_id: 'alternate', reverse_card_id: 'other-soldier', other_face_name: 'Sample Soldier', quantity: 1, location_name: 'Sample box', position: 8000, set_id: 'alt', number: '01a', image_url: '/logo.svg?alternate' },
       ];
       return response({ tokens: [
         { id, matched_card_id: matched, name: 'Sample Goblin', image_url: '/logo.svg?reference', power: '1', toughness: '2', oracle_text: 'Haste', owned, owned_qty: 4, source_entry_id: 42, owned_entries: entries, locations: entries, source_cards: [{ name: 'Sample creator' }] },
-        { id: matched, name: 'Sample Spirit', owned: false, locations: [], source_cards: [{ name: 'Sample angel' }] },
+        { id: 'soldier', name: 'Sample Soldier', owned: false, locations: [], source_cards: [{ name: 'Sample angel' }] },
       ] });
     }
     if (url.startsWith('/api/locations?')) return response([{ id: 9, name: 'Sample box' }, { id: 11, name: 'Locked', locked: 1 }]);
@@ -66,9 +66,9 @@ export async function runRelatedTokenRegressions() {
   try {
     await render({});
     await click(en['relatedTokens.missingFilter']);
-    assert(host.textContent.includes('Sample Spirit') && !host.textContent.includes('Sample Goblin'), 'missing filter excludes owned references');
+    assert(host.textContent.includes('Sample Soldier') && !host.textContent.includes('Sample Goblin'), 'missing filter excludes owned references');
     await click(en['relatedTokens.ownedFilter']);
-    assert(!host.textContent.includes('Sample Spirit') && host.textContent.includes('1/2') && host.textContent.includes(en['relatedTokens.nameOnly']), 'owned filter preserves name-only status and stats');
+    assert(!host.textContent.includes('Sample Soldier') && host.textContent.includes('1/2') && host.textContent.includes(en['relatedTokens.nameOnly']), 'owned filter preserves name-only status and stats');
     await click(en['completion.all']);
     assert(host.querySelectorAll('[aria-haspopup="dialog"]').length === 2, 'all restores both references');
     await render({ currentDeck: { id: 10, container_id: 11 } });
@@ -78,6 +78,9 @@ export async function runRelatedTokenRegressions() {
     await render({ currentDeck: { id: 7, container_id: 9 } });
     await open();
     const destinations = [...host.querySelectorAll('dialog select')];
+    const faces = [...host.querySelectorAll('dialog fieldset label')].map(label => label.textContent);
+    assert(faces[0].includes(`${en['relatedTokens.alsoNeeded']} (${en['relatedTokens.exact']})`)
+      && faces[1].includes(`${en['relatedTokens.alsoNeeded']} (${en['relatedTokens.nameOnly']})`), 'other faces distinguish exact front and name-only reverse matches');
     assert(destinations.length === 1 && destinations[0].value === '9' && !writes.length, 'the linked container is the only destination and opening does not save');
     await select(destinations[0], '');
     assert(!destinations[0].value, 'container default can be cleared');
@@ -85,6 +88,7 @@ export async function runRelatedTokenRegressions() {
     await render({ compact: true });
     await open();
     assert([...host.querySelectorAll('dialog select')].every(select => !select.value), 'outside the deck editor no destinations are assumed');
+    assert(!host.textContent.includes(en['relatedTokens.alsoNeeded']), 'standalone previews do not imply a deck match');
     const container = host.querySelector(`select[aria-label="${en['relatedTokens.chooseContainer']}"]`);
     const sources = host.querySelectorAll('dialog input[type="radio"]');
     const sourceLabel = sources[0].labels[0].textContent;

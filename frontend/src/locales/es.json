@@ -162,6 +162,7 @@
   "relatedTokens.archived": "En el Cementerio",
   "relatedTokens.notArchived": "Fuera del Cementerio",
   "relatedTokens.reverse": "Otra cara",
+  "relatedTokens.alsoNeeded": "Este mazo también la usa",
   "relatedTokens.ownedFilter": "En propiedad",
   "relatedTokens.missingFilter": "Sin adquirir",
   "relatedTokens.deckEmpty": "No se encontraron fichas relacionadas con las cartas de este mazo.",

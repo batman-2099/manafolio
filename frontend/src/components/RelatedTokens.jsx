@@ -147,6 +147,7 @@ export default function RelatedTokens({ cardIds = [], title, inventoryType = 'co
       ))}
       {previewToken && (
         <TokenViewer token={tokens.find(token => token.id === previewToken.id) ?? previewToken}
+          otherTokens={currentDeck ? tokens.filter(token => token.id !== previewToken.id) : []}
           inventoryType={inventoryType} currentDeck={currentDeck} disabled={disabled} onClose={() => setPreviewToken(null)}
           onChanged={() => { setAttempt(value => value + 1); onChanged?.(); }} />
       )}
@@ -154,7 +155,26 @@ export default function RelatedTokens({ cardIds = [], title, inventoryType = 'co
   );
 }
 
-function TokenViewer({ token, inventoryType, currentDeck, disabled, onClose, onChanged }) {
+function OtherFace({ entry, otherTokens }) {
+  const { t } = useT();
+  const name = entry.other_face_name;
+  if (!name) return null;
+  const id = entry.card_id === entry.front_card_id ? entry.reverse_card_id : entry.front_card_id;
+  const exact = otherTokens.some(token => token.id === id);
+  const match = exact || otherTokens.some(token => token.name.split(' // ')[0].toLowerCase() === name.toLowerCase());
+  return (
+    <span>
+      {t('relatedTokens.reverse')}: {name}
+      {match && (
+        <strong className={exact ? 'token-exact' : 'token-warning'}>
+          {' '}{t('relatedTokens.alsoNeeded')} ({t(exact ? 'relatedTokens.exact' : 'relatedTokens.nameOnly')})
+        </strong>
+      )}
+    </span>
+  );
+}
+
+function TokenViewer({ token, inventoryType, currentDeck, otherTokens, disabled, onClose, onChanged }) {
   const { t } = useT();
   const { requestReverse, reversePrompt } = useReverseTokenPrompt();
   const [locations, setLocations] = useState(null);
@@ -272,7 +292,7 @@ function TokenViewer({ token, inventoryType, currentDeck, disabled, onClose, onC
                       <strong>{entry.quantity}× {printing(entry)}</strong>
                       {' '}{t(entry.card_id === token.id ? 'relatedTokens.exact' : 'relatedTokens.nameOnly')}
                       {inventoryType === 'collection' && <span>{locationLabel(entry, t)}</span>}
-                      {entry.other_face_name && <span>{t('relatedTokens.reverse')}: {entry.other_face_name}</span>}
+                      <OtherFace entry={entry} otherTokens={otherTokens} />
                     </span>
                   </label>
                 ))}

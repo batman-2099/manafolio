@@ -350,6 +350,7 @@
   "relatedTokens.archived": "In Graveyard",
   "relatedTokens.notArchived": "Not in Graveyard",
   "relatedTokens.reverse": "Other face",
+  "relatedTokens.alsoNeeded": "Also used by this deck",
   "relatedTokens.ownedFilter": "Owned",
   "relatedTokens.missingFilter": "Not owned",
   "relatedTokens.deckEmpty": "No related tokens were returned for the cards in this deck.",

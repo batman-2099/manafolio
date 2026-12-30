@@ -162,6 +162,7 @@
   "relatedTokens.archived": "Dans le Cimetière",
   "relatedTokens.notArchived": "Absent du Cimetière",
   "relatedTokens.reverse": "Autre face",
+  "relatedTokens.alsoNeeded": "Également utilisée par ce deck",
   "relatedTokens.ownedFilter": "Possédés",
   "relatedTokens.missingFilter": "Non possédés",
   "relatedTokens.deckEmpty": "Aucun jeton associé aux cartes de ce deck n’a été trouvé.",

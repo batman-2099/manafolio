@@ -162,6 +162,7 @@
   "relatedTokens.archived": "墓地にあり",
   "relatedTokens.notArchived": "墓地になし",
   "relatedTokens.reverse": "もう一方の面",
+  "relatedTokens.alsoNeeded": "このデッキではこちらの面も使用",
   "relatedTokens.ownedFilter": "所持",
   "relatedTokens.missingFilter": "未所持",
   "relatedTokens.deckEmpty": "このデッキのカードに関連するトークンは見つかりませんでした。",

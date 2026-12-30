@@ -162,6 +162,7 @@
   "relatedTokens.archived": "Есть на кладбище",
   "relatedTokens.notArchived": "Нет на кладбище",
   "relatedTokens.reverse": "Другая сторона",
+  "relatedTokens.alsoNeeded": "Также используется в этой колоде",
   "relatedTokens.ownedFilter": "Есть в наличии",
   "relatedTokens.missingFilter": "Нет в наличии",
   "relatedTokens.deckEmpty": "Для карт этой колоды не найдено связанных жетонов.",

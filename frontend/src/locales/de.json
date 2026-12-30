@@ -234,6 +234,7 @@
   "relatedTokens.archived": "Im Graveyard",
   "relatedTokens.notArchived": "Nicht im Graveyard",
   "relatedTokens.reverse": "Andere Seite",
+  "relatedTokens.alsoNeeded": "Auch von diesem Deck verwendet",
   "relatedTokens.ownedFilter": "Vorhanden",
   "relatedTokens.missingFilter": "Nicht vorhanden",
   "relatedTokens.deckEmpty": "Für die Karten in diesem Deck wurden keine zugehörigen Spielsteine gefunden.",
