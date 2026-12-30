@@ -343,6 +343,7 @@
   "relatedTokens.notOwnedArena": "Not owned in Arena",
   "relatedTokens.createdBy": "Created by:",
   "relatedTokens.details": "View details",
+  "relatedTokens.openContainer": "Add to Container",
   "relatedTokens.reference": "Reference token",
   "relatedTokens.exact": "Exact printing",
   "relatedTokens.nameOnly": "Name match only",

@@ -121,24 +121,26 @@ export default function RelatedTokens({ cardIds = [], title, inventoryType = 'co
             const stats = characteristics(token);
             const edition = printing(token);
             return (
-              <li key={token.id}>
-                <button type="button" className="related-token-item" aria-haspopup="dialog" onClick={() => setPreviewToken(token)}>
-                  <CardImage card={token} game="mtg" loading="lazy" alt="" />
-                  <span className="token-identity">
-                    <strong>{token.name}</strong>
-                    {stats && <span>{stats}</span>}
-                    {edition && <span>{edition}</span>}
-                    <span>{t('relatedTokens.createdBy')} {creators}</span>
-                  </span>
-                  <span className="token-stock">
-                    <strong>{ownership(token, inventoryType, t)}{token.owned && `: ${token.owned_qty}`}</strong>
-                    {exact > 0 && <span className="token-exact">{t('relatedTokens.exact')}: {exact}</span>}
-                    {token.owned_qty > exact && <span className="token-warning">{t('relatedTokens.nameOnly')}: {token.owned_qty - exact}</span>}
-                    {inventoryType === 'collection' && token.locations.map((location, index) => (
-                      <span key={index}>{location.quantity}× {locationLabel(location, t)}</span>
-                    ))}
-                  </span>
-                  <span className="token-details">{t('relatedTokens.details')}</span>
+              <li key={token.id} className="related-token-item">
+                <CardImage card={token} game="mtg" loading="lazy" alt="" />
+                <span className="token-identity">
+                  <strong>{token.name}</strong>
+                  {stats && <span>{stats}</span>}
+                  {edition && <span>{edition}</span>}
+                  <span>{t('relatedTokens.createdBy')} {creators}</span>
+                </span>
+                <span className="token-stock">
+                  <strong>{ownership(token, inventoryType, t)}{token.owned && `: ${token.owned_qty}`}</strong>
+                  {exact > 0 && <span className="token-exact">{t('relatedTokens.exact')}: {exact}</span>}
+                  {token.owned_qty > exact && <span className="token-warning">{t('relatedTokens.nameOnly')}: {token.owned_qty - exact}</span>}
+                  {inventoryType === 'collection' && token.locations.map((location, index) => (
+                    <span key={index}>{location.quantity}× {locationLabel(location, t)}</span>
+                  ))}
+                </span>
+                <button type="button" className="btn btn-secondary token-details" aria-haspopup="dialog"
+                  onClick={() => setPreviewToken(token)}>
+                  {t(inventoryType === 'arena' ? 'relatedTokens.details' : 'relatedTokens.openContainer')}
+                  <span className="sr-only">: {token.name}</span>
                 </button>
               </li>
             );

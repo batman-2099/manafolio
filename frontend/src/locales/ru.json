@@ -155,6 +155,7 @@
   "relatedTokens.notOwnedArena": "Нет в Arena",
   "relatedTokens.createdBy": "Создающие карты:",
   "relatedTokens.details": "Посмотреть подробности",
+  "relatedTokens.openContainer": "Добавить в контейнер",
   "relatedTokens.reference": "Жетон для сравнения",
   "relatedTokens.exact": "Издание совпадает",
   "relatedTokens.nameOnly": "Совпадает только название",

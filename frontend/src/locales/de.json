@@ -227,6 +227,7 @@
   "relatedTokens.notOwnedArena": "Nicht in Arena vorhanden",
   "relatedTokens.createdBy": "Erzeugt von:",
   "relatedTokens.details": "Details anzeigen",
+  "relatedTokens.openContainer": "Zum Behälter hinzufügen",
   "relatedTokens.reference": "Referenzspielstein",
   "relatedTokens.exact": "Identischer Druck",
   "relatedTokens.nameOnly": "Nur der Name stimmt überein",

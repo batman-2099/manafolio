@@ -66,15 +66,10 @@
   border-radius: var(--radius-sm);
   padding: var(--space-3) 0;
   overflow-wrap: anywhere;
-  cursor: pointer;
+  position: relative;
 }
 
-.related-token-item:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-.related-token-item:hover, .related-token-item:focus-visible { background: var(--surface-1); }
+.related-token-item:hover, .related-token-item:focus-within { background: var(--surface-1); }
 .related-token-item:active { background: var(--surface-3); }
 .related-token-item img {
   grid-row: 1 / 4;
@@ -90,8 +85,20 @@
 }
 
 .token-identity strong { font-size: var(--text-md); }
-.related-token-item strong, .token-details { color: var(--text-strong); }
-.token-details { text-decoration: underline; text-underline-offset: 0.2em; }
+.related-token-item strong { color: var(--text-strong); }
+.related-token-item .token-details {
+  position: static;
+  justify-self: start;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  transform: none;
+}
+.token-details::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
 .token-exact { color: var(--accent-green); }
 .token-warning { color: var(--accent-yellow); }
 

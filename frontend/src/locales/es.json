@@ -155,6 +155,7 @@
   "relatedTokens.notOwnedArena": "Fuera de tu colección de Arena",
   "relatedTokens.createdBy": "Creada por:",
   "relatedTokens.details": "Ver detalles",
+  "relatedTokens.openContainer": "Añadir al contenedor",
   "relatedTokens.reference": "Ficha de referencia",
   "relatedTokens.exact": "Impresión idéntica",
   "relatedTokens.nameOnly": "Solo coincide el nombre",
