@@ -11,6 +11,7 @@ export default function AddToDeckSelect({
   placeholder,
   inventoryType,
   confirmLabel,
+  defaultDeckId,
   className = 'select-control',
   style,
 }) {
@@ -19,7 +20,7 @@ export default function AddToDeckSelect({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [version, setVersion] = useState(0);
-  const [selected, setSelected] = useState('');
+  const [selection, setSelected] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +39,7 @@ export default function AddToDeckSelect({
   const choices = inventoryType
     ? decks.filter(deck => (deck.inventory_type || 'collection') === inventoryType && !deck.checked_out && (!deck.game || deck.game === 'mtg'))
     : decks;
+  const selected = selection ?? (choices.some(deck => deck.id === defaultDeckId) ? String(defaultDeckId) : '');
   if (!loading && !error && !choices.length) {
     return inventoryType ? <p role="status">{t('relatedTokens.noDecks')}</p> : null;
   }

@@ -33,7 +33,7 @@ function ownership(token, inventory, t) {
   return t(token.owned ? 'relatedTokens.owned' : 'relatedTokens.notOwned');
 }
 
-export default function RelatedTokens({ cardIds = [], title, inventoryType = 'collection', commanderCardId, compact = false, onChanged, disabled = false, headingRef, onCountChange }) {
+export default function RelatedTokens({ cardIds = [], title, inventoryType = 'collection', commanderCardId, compact = false, onChanged, disabled = false, headingRef, onCountChange, currentDeck }) {
   const { t } = useT();
   const headingId = useId();
   const idsKey = [...new Set((Array.isArray(cardIds) ? cardIds : [])
@@ -148,14 +148,14 @@ export default function RelatedTokens({ cardIds = [], title, inventoryType = 'co
       ))}
       {previewToken && (
         <TokenViewer token={tokens.find(token => token.id === previewToken.id) ?? previewToken}
-          inventoryType={inventoryType} disabled={disabled} onClose={() => setPreviewToken(null)}
+          inventoryType={inventoryType} currentDeck={currentDeck} disabled={disabled} onClose={() => setPreviewToken(null)}
           onChanged={deckId => { setAttempt(value => value + 1); onChanged?.(deckId); }} />
       )}
     </section>
   );
 }
 
-function TokenViewer({ token, inventoryType, disabled, onClose, onChanged }) {
+function TokenViewer({ token, inventoryType, currentDeck, disabled, onClose, onChanged }) {
   const { t } = useT();
   const { requestReverse, reversePrompt } = useReverseTokenPrompt();
   const [locations, setLocations] = useState(null);
@@ -183,11 +183,14 @@ function TokenViewer({ token, inventoryType, disabled, onClose, onChanged }) {
     fetch(`/api/locations?inventory_type=${inventoryType}`, { signal: controller.signal })
       .then(response => { if (!response.ok) throw new Error(); return response.json(); })
       .then(items => {
-        if (!controller.signal.aborted) setLocations(items.filter(item => !item.locked && (!item.inventory_type || item.inventory_type === inventoryType)));
+        if (controller.signal.aborted) return;
+        const available = items.filter(item => !item.locked && (!item.inventory_type || item.inventory_type === inventoryType));
+        setLocations(available);
+        setContainerId(available.some(item => item.id === currentDeck?.container_id) ? String(currentDeck.container_id) : '');
       })
       .catch(() => { if (!controller.signal.aborted) setLocationsError(true); });
     return () => controller.abort();
-  }, [inventoryType, attempt]);
+  }, [inventoryType, attempt, currentDeck?.container_id]);
 
   async function add(kind, destination) {
     if (pending.current || disabled) return;
@@ -288,7 +291,7 @@ function TokenViewer({ token, inventoryType, disabled, onClose, onChanged }) {
                     </label>
                   ))}
                 </fieldset>
-                <AddToDeckSelect inventoryType={inventoryType} disabled={busy || disabled || comparing}
+                <AddToDeckSelect inventoryType={inventoryType} defaultDeckId={currentDeck?.id} disabled={busy || disabled || comparing}
                   placeholder={t('relatedTokens.chooseDeck')} confirmLabel={t('relatedTokens.addDeck')} onAdd={id => add('deck', id)} />
               </>
             )}

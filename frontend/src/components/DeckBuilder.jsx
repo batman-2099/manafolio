@@ -2615,7 +2615,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     })
                   )}
                 </div>
-                <RelatedTokens key={activeDeck.id} headingRef={tokenHeading} onCountChange={setTokenCount}
+                <RelatedTokens key={activeDeck.id} currentDeck={activeDeck} headingRef={tokenHeading} onCountChange={setTokenCount}
                   cardIds={activeDeck.cards.map(card => card.id)} title={t('tokens.title')} inventoryType={activeDeck.inventory_type}
                   commanderCardId={activeDeck.commander_card_id} disabled={hasUnsavedChanges || editorBusy || !!deckDraft}
                   onChanged={deckId => {
