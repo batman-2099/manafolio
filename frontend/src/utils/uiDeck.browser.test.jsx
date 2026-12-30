@@ -315,13 +315,11 @@ export async function runUiDeckRegressions() {
     assert(cards && overview, `saved deck must load card editing and overview; notices: ${JSON.stringify(toasts)}`);
     const searchForm = host.querySelector('.deck-search-form');
     const tools = host.querySelector('#deck-tools-title');
-    assert(host.querySelector('.deck-editor-header').compareDocumentPosition(searchForm) & Node.DOCUMENT_POSITION_FOLLOWING
+    assert(host.querySelector('.deck-editor-header').compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING
+      && tools.compareDocumentPosition(searchForm) & Node.DOCUMENT_POSITION_FOLLOWING
       && searchForm.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING
-      && cards.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING
-      && tools.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING, 'card search and editing come before secondary tools and the overview');
-    await click(button('deck.tools'));
-    assert(document.activeElement === tools && button('deck.drawSimulator').checkVisibility(), 'the header shortcut jumps to the accessible tools section');
-    assert(button('deck.share').checkVisibility()
+      && cards.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING, 'deck tools precede card search, editing and the overview');
+    assert(button('deck.drawSimulator').checkVisibility() && button('deck.share').checkVisibility()
       && host.querySelector('[title="' + en['deck.exportHint'] + '"]').checkVisibility(),
     'mobile deck actions must be visible without expanding a menu');
     assert(host.querySelectorAll('[title="' + en['deck.exportHint'] + '"]').length === 1, 'responsive actions exist only once');

@@ -164,7 +164,6 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   const [activeDeck, setActiveDeck] = useState(null);
   const galleryHeading = useRef(null);
   const editorHeading = useRef(null);
-  const toolsHeading = useRef(null);
   const returnDeckId = useRef(null);
   const [savedEditorState, setSavedEditorState] = useState(null);
   const savedDeckCards = useRef([]);
@@ -2242,10 +2241,6 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
             </div>
 
             <div className="deck-primary-actions">
-              <button type="button" className="btn btn-secondary" onClick={() => {
-                toolsHeading.current.focus({ preventScroll: true });
-                toolsHeading.current.scrollIntoView({ behavior: 'instant' });
-              }}>{t('deck.tools')}</button>
               {/* Checkout / Return button */}
               {activeDeck.inventory_type === 'collection' && (activeDeck.checked_out ? (
                 <button
@@ -2301,6 +2296,56 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
               {/* Deck Card List */}
               <div className="deck-card-workspace">
                 
+                <section className="glass-panel deck-secondary-tools" aria-labelledby="deck-tools-title">
+                  <h2 id="deck-tools-title">{t('deck.tools')}</h2>
+                  {['collection', 'graveyard'].includes(activeDeck.inventory_type) && (
+                    <div>
+                      <button className="btn btn-secondary"
+                        disabled={editorBusy || savingRecord || searching || hasUnsavedChanges || !!deckDraft || !activeDeck.cards.length}
+                        aria-describedby={hasUnsavedChanges ? 'deck-container-save-first' : undefined}
+                        onClick={() => setShowDeckContainerModal(true)}>
+                        <FolderPlus size={14} aria-hidden="true" /> {t('deck.createContainer')}
+                      </button>
+                      {hasUnsavedChanges && <p id="deck-container-save-first">{t('deck.saveFirst')}</p>}
+                    </div>
+                  )}
+                  <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={() => setShowHistory(true)}>{t('history.title')}</button>
+                  <button className="btn btn-secondary" onClick={startSimulator}><Play size={14} /> {t('deck.drawSimulator')}</button>
+                  <button className="btn btn-secondary" disabled={editorBusy || searching} onClick={() => setDeckDraft({
+                    name: activeDeck.name,
+                    description: activeDeck.description || '',
+                    format: activeDeck.format || DEFAULT_FORMAT,
+                    category: activeDeck.category || 'Competitive',
+                    accent_color: activeDeck.accent_color || '#eab308',
+                    target_size: targetDeckCardsCount,
+                    inventory_type: activeDeck.inventory_type || 'collection'
+                  })}>
+                    <SlidersHorizontal size={14} /> {t('deck.editProperties')}
+                  </button>
+                  <button className="btn btn-secondary" onClick={() => { setExportCopyStatus(''); setShowExportModal(true); }} title={t('deck.exportHint')}>
+                    <Upload size={14} /> {t('sharedDeck.exportTxt')}
+                  </button>
+                  <button className="btn btn-secondary" disabled={editorBusy} onClick={() => setShowImportModal(true)} title={t('deck.importHint')}>
+                    <Download size={14} /> {t('search.importTitle')}
+                  </button>
+                  {activeDeck.game === 'mtg' && activeDeck.inventory_type !== 'graveyard' && (
+                    <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={() => {
+                      if (hasUnsavedChanges) return showToast(t('deck.saveFirst'), 'error');
+                      setAiSourceDeck(activeDeck);
+                      setShowAiBuilder(true);
+                    }}>
+                      <Zap size={14} /> {t('aiDeck.improve')}
+                    </button>
+                  )}
+                  {activeDeck.game === 'mtg' && (
+                    <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={event => {
+                      shareTriggerRef.current = event.currentTarget;
+                      setShowShareModal(true);
+                    }}>
+                      <Share2 size={14} aria-hidden="true" /> {t('deck.share')}
+                    </button>
+                  )}
+                </section>
                 {/* Search & Quick Add to Deck */}
                 <div className="glass-panel">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -2529,56 +2574,6 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     })
                   )}
                 </div>
-                <section className="glass-panel deck-secondary-tools" aria-labelledby="deck-tools-title">
-                  <h2 id="deck-tools-title" ref={toolsHeading} tabIndex={-1}>{t('deck.tools')}</h2>
-                  {['collection', 'graveyard'].includes(activeDeck.inventory_type) && (
-                    <div>
-                      <button className="btn btn-secondary"
-                        disabled={editorBusy || savingRecord || searching || hasUnsavedChanges || !!deckDraft || !activeDeck.cards.length}
-                        aria-describedby={hasUnsavedChanges ? 'deck-container-save-first' : undefined}
-                        onClick={() => setShowDeckContainerModal(true)}>
-                        <FolderPlus size={14} aria-hidden="true" /> {t('deck.createContainer')}
-                      </button>
-                      {hasUnsavedChanges && <p id="deck-container-save-first">{t('deck.saveFirst')}</p>}
-                    </div>
-                  )}
-                  <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={() => setShowHistory(true)}>{t('history.title')}</button>
-                  <button className="btn btn-secondary" onClick={startSimulator}><Play size={14} /> {t('deck.drawSimulator')}</button>
-                  <button className="btn btn-secondary" disabled={editorBusy || searching} onClick={() => setDeckDraft({
-                    name: activeDeck.name,
-                    description: activeDeck.description || '',
-                    format: activeDeck.format || DEFAULT_FORMAT,
-                    category: activeDeck.category || 'Competitive',
-                    accent_color: activeDeck.accent_color || '#eab308',
-                    target_size: targetDeckCardsCount,
-                    inventory_type: activeDeck.inventory_type || 'collection'
-                  })}>
-                    <SlidersHorizontal size={14} /> {t('deck.editProperties')}
-                  </button>
-                  <button className="btn btn-secondary" onClick={() => { setExportCopyStatus(''); setShowExportModal(true); }} title={t('deck.exportHint')}>
-                    <Upload size={14} /> {t('sharedDeck.exportTxt')}
-                  </button>
-                  <button className="btn btn-secondary" disabled={editorBusy} onClick={() => setShowImportModal(true)} title={t('deck.importHint')}>
-                    <Download size={14} /> {t('search.importTitle')}
-                  </button>
-                  {activeDeck.game === 'mtg' && activeDeck.inventory_type !== 'graveyard' && (
-                    <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={() => {
-                      if (hasUnsavedChanges) return showToast(t('deck.saveFirst'), 'error');
-                      setAiSourceDeck(activeDeck);
-                      setShowAiBuilder(true);
-                    }}>
-                      <Zap size={14} /> {t('aiDeck.improve')}
-                    </button>
-                  )}
-                  {activeDeck.game === 'mtg' && (
-                    <button className="btn btn-secondary" disabled={editorBusy || savingRecord} onClick={event => {
-                      shareTriggerRef.current = event.currentTarget;
-                      setShowShareModal(true);
-                    }}>
-                      <Share2 size={14} aria-hidden="true" /> {t('deck.share')}
-                    </button>
-                  )}
-                </section>
                 {deckSummary}
                 <RelatedTokens cardIds={activeDeck.cards.map(card => card.id)} title={t('tokens.title')} inventoryType={activeDeck.inventory_type} commanderCardId={activeDeck.commander_card_id} disabled={hasUnsavedChanges || editorBusy || !!deckDraft} onChanged={deckId => { if (deckId === activeDeck.id) loadDeckDetails(deckId); fetchDecks(); }} />
               </div>

@@ -60,7 +60,6 @@
   margin: 0;
   font-size: var(--text-lg);
   color: var(--text-strong);
-  scroll-margin-block-start: calc(9rem + env(safe-area-inset-top, 0px));
 }
 
 .deck-secondary-tools p {
