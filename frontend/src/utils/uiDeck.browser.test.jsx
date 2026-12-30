@@ -86,7 +86,11 @@ export async function runUiDeckRegressions() {
     if (url === '/api/cards/related-tokens') return response({ tokens: [
       { id: 'sample-token', name: 'Sample Goblin', owned: false, locations: [], source_cards: [{ name: 'Sample creator' }, { name: 'Second creator' }] },
     ] });
-    if (url === '/api/decks') return response([deck]);
+    if (url === '/api/decks') return response([{ ...deck, purchase_needed: { exact: 1, any: 1 } }]);
+    if (url === '/api/decks/acquisition-plan') return response({
+      inventory: 'collection', revision: 'preview', items: [{ ...card, card_id: card.id, required: 1, needed: 1, to_add: 1, estimated_cost: null }],
+    });
+    if (url === '/api/decks/acquisition-plan/wishlist') return response({ error: 'Plan changed' }, 409);
     if (url === '/api/decks/7') { detailRequests++; return response(detailFails ? { error: 'Fixture detail failure' } : deck, detailFails ? 503 : 200); }
     if (url === '/api/decks/7/cards/fixture/sources') return response({ sources: locations[0].locations.map(location => ({ ...location, available: 2, quantity: 2 })) });
     if (url === '/api/decks/7/locations') {
@@ -493,6 +497,17 @@ export async function runUiDeckRegressions() {
     await click(button('wizard.selectAll'));
     await click(button('bulk.done'));
 
+    await click(button('planner.title'));
+    await click(host.querySelector('.acquisition-decks input'));
+    await click(button('planner.preview'));
+    await click(button('planner.add'));
+    await click(button('planner.add'));
+    assert(!button('planner.add') && host.querySelector('.acquisition-planner [role="alert"]').textContent === 'Plan changed'
+      && host.querySelector('.acquisition-decks input').checked, 'revision conflicts require a new preview without dropping the selection');
+    await click(button('planner.preview'));
+    assert(button('planner.add'), 'a fresh preview permits confirmation again');
+    await cancelDialog();
+
     await click(button('deck.createDeck'));
     const inventory = host.querySelector('dialog input[type="radio"][value="collection"]').closest('fieldset');
     assert(inventory.querySelector('legend').textContent === en['deck.inventoryType']
@@ -555,6 +570,18 @@ export async function runUiDeckRegressions() {
     fileInput.click = () => { pickerOpened++; };
     await click(fileButton);
     assert(pickerOpened === 1, 'ManaBox button opens its file input');
+    let finishRead;
+    await act(async () => {
+      const pendingFile = { text: () => new Promise(resolve => { finishRead = resolve; }) };
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [pendingFile] });
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const submit = host.querySelector('.deck-create-footer button[type="submit"]');
+    assert(submit.disabled, 'pending file read prevents submission of the previous decklist');
+    const decklist = host.querySelector(`textarea[aria-label="${en['deck.showQuickImport']}"]`);
+    await change(decklist, '3 Newer pasted cards');
+    await act(async () => finishRead('1 Older file card'));
+    assert(!submit.disabled && decklist.value === '3 Newer pasted cards', 'a late file read cannot overwrite a pasted list');
     await act(async () => {
       Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File(['2 Fixture card'], 'fixture.txt', { type: 'text/plain' })] });
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));

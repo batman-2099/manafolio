@@ -79,7 +79,7 @@ app.on('browser-window-created', (_event, window) => {
       }
       clearTimeout(timeout);
       console.log('PASS: desktop window renders login, isolates Node, preserves focus, and exports exact bytes.');
-      if (process.platform !== 'win32' && process.env.MANAFOLIO_SMOKE_SIGNAL === '1') process.kill(process.pid, 'SIGTERM');
+      if (process.platform === 'linux' && process.env.MANAFOLIO_SMOKE_SIGNAL) process.kill(process.pid, process.env.MANAFOLIO_SMOKE_SIGNAL);
       else app.quit();
     } catch (error) { console.error(error); app.exit(1); }
   });

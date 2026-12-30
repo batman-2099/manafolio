@@ -6,7 +6,7 @@ import AddToDeckSelect from '../components/AddToDeckSelect';
 import PackPriceSplitter from '../components/PackPriceSplitter';
 import CardEntryFields from '../components/CardEntryFields';
 import { useMultiSelect } from './useMultiSelect';
-import { decodePrinting, encodePrinting, getPrintings, matchesPrinting } from './cardOptions';
+import { decodePrinting, encodePrinting, PRINTINGS, matchesPrinting } from './cardOptions';
 
 // Run on an isolated Vite page, with no application mounted:
 // await (await import('/src/utils/frontendMutations.browser.test.jsx')).runFrontendMutationRegressions()
@@ -24,6 +24,8 @@ export async function runFrontendMutationRegressions() {
   const putTargets = [];
   const storedEntries = new Map();
   const changes = [];
+  const toasts = [];
+  const showToast = (message, kind) => toasts.push({ message, kind });
   let settleBulk;
   let selection;
   // Keep fixture JSON on the microtask queue so act drains the complete read.
@@ -34,7 +36,9 @@ export async function runFrontendMutationRegressions() {
     if (url === '/api/ai-decks/account') return response({ connected: false });
     if (url === '/api/collection/bulk') {
       requests.push(JSON.parse(options.body));
-      return new Promise(resolve => { settleBulk = (status = 200) => resolve(response({ message: 'Saved', error: 'Rejected' }, status)); });
+      return new Promise(resolve => {
+        settleBulk = (status = 200, body = { message: 'Saved', affected: 1, rejected: 0, rejected_ids: [] }) => resolve(response(body, status));
+      });
     }
     if (options.method === 'PUT' && String(url).startsWith('/api/collection/')) {
       const payload = JSON.parse(options.body);
@@ -65,8 +69,8 @@ export async function runFrontendMutationRegressions() {
   };
   function SelectionFixture() {
     selection = useMultiSelect({
-      showToast: () => {},
-      onChanged: change => { changes.push(change); selection.exitSelectMode(); },
+      showToast,
+      onChanged: change => { changes.push(change); if (!change.partial) selection.exitSelectMode(); },
     });
     return <>
       <AddToDeckSelect disabled={selection.bulkPending} onAdd={id => selection.runBulk('add_to_deck', id)} />
@@ -89,7 +93,7 @@ export async function runFrontendMutationRegressions() {
     assert(!printingSelect.querySelector('option[value="foil:traditional"]'), 'Traditional Foil is not offered as a Printing choice');
     assert(encodePrinting('Holofoil', 'traditional') === 'Holofoil', 'previously saved Traditional Foil displays as Foil instead of a blank selection');
     assert(!host.querySelector('select[name="foil_treatment"]'), 'no additional foil selector');
-    for (const option of getPrintings()) {
+    for (const option of PRINTINGS) {
       await changeValue(printingSelect, option.value);
       const decoded = decodePrinting(option.value);
       assert(encodePrinting(decoded.printing, decoded.foil_treatment) === option.value, 'printing options round trip saved metadata');
@@ -142,7 +146,7 @@ export async function runFrontendMutationRegressions() {
 
     await act(async () => { selection.arm(2); });
     await act(async () => { pending = selection.runBulk('trade'); });
-    await act(async () => { settleBulk(409); await pending; });
+    await act(async () => { settleBulk(409, { error: 'Rejected' }); await pending; });
     assert(!selection.bulkPending && selection.selectedIds.has(2) && changes.length === 1, 'failure releases guard but preserves retry selection');
     window.confirm = () => false;
     const beforeCancel = requests.length;
@@ -154,6 +158,23 @@ export async function runFrontendMutationRegressions() {
     assert(requests.at(-1).action === 'purchase_split' && requests.at(-1).value.total === 12 && selection.bulkPending, 'price splitter must use shared pending mutation boundary');
     await act(async () => { settleBulk(); });
     assert(!selection.bulkPending && changes.length === 2, 'price split completion must refresh once through shared owner');
+
+    await act(async () => { selection.arm(2); selection.arm(3); });
+    await act(async () => { pending = selection.runBulk('add_to_deck', '9'); });
+    const rejection = { message: 'Deck limit reached', affected: 0, rejected: 2, rejected_ids: [2, 3] };
+    await act(async () => { settleBulk(200, rejection); await pending; });
+    assert(await pending === false && !selection.bulkPending && selection.selectMode && [...selection.selectedIds].join() === '2,3', 'zero additions retain the entire selection for retry');
+    assert(changes.length === 2 && toasts.at(-1).kind === 'error', 'a rejected deck addition is not a successful mutation');
+    await act(async () => { pending = selection.runBulk('add_to_deck', '9'); });
+    await act(async () => {
+      settleBulk(200, { message: 'Added one card. Deck limit reached', affected: 1, rejected: 1, rejected_ids: [3] });
+      await pending;
+    });
+    assert(await pending === true && changes.length === 3 && changes.at(-1).partial && changes.at(-1).ids.join() === '2', 'partial success refreshes only the added entries');
+    assert(selection.selectMode && [...selection.selectedIds].join() === '3', 'only the rejected entry remains selected');
+    await act(async () => { pending = selection.runBulk('add_to_deck', '9'); });
+    assert(requests.at(-1).entry_ids.join() === '3', 'retry cannot add the successful entry again');
+    await act(async () => { settleBulk(); await pending; });
     await act(async () => { root.render(null); });
 
     const card = {
@@ -162,6 +183,22 @@ export async function runFrontendMutationRegressions() {
       list_type: 'collection', location_id: 7, compartment_id: 70, position: 3,
       notes: '', types: [], subtypes: [],
     };
+    await act(async () => { root.render(<CardInspectorModal card={card} onClose={() => {}} showToast={showToast} />); });
+    const deckSelect = host.querySelector(`select[aria-label="${en['inspector.addToDeck']}"]`);
+    const addToDeck = async () => act(async () => {
+      deckSelect.value = '9';
+      deckSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const beforeRejected = toasts.length;
+    await addToDeck();
+    await act(async () => { settleBulk(200, { ...rejection, rejected: 1, rejected_ids: [42] }); });
+    assert([...host.querySelectorAll('[role="alert"]')].some(alert => alert.textContent === rejection.message) && toasts.length === beforeRejected, 'inspector announces zero additions as an error without a success toast');
+    await addToDeck();
+    await act(async () => { settleBulk(); });
+    assert(toasts.at(-1).kind === 'success' && !host.textContent.includes(rejection.message), 'inspector releases the deck picker for retry and clears the error');
+    const closedInspector = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+    await act(async () => { root.render(null); });
+    await closedInspector;
     const inspectorCase = async (entry, edit, check) => {
       await act(async () => { root.render(<CardInspectorModal card={entry} startInEdit onClose={() => {}} showToast={() => {}} />); });
       await edit();
@@ -203,19 +240,30 @@ export async function runFrontendMutationRegressions() {
       await changeValue(grader(), 'Raw');
       assert(grade().disabled && !grade().value && cert().disabled && !cert().value, 'Raw clears and disables grading details');
     }, payload => assert(payload.grader === 'Raw' && payload.grade === null && payload.cert_number === null, 'cracking a slab clears both fields'));
-    for (const option of getPrintings()) {
-      await inspectorCase(card, () => changeValue(host.querySelector('select[id$="-printing"]'), option.value), payload => {
-        const expected = decodePrinting(option.value);
-        assert(payload.printing === expected.printing && payload.foil_treatment === expected.foil_treatment, 'inspector decodes every dropdown option before mutation');
+    for (const [value, printing, treatment] of [
+      ['Normal', 'Normal', null], ['Holofoil', 'Holofoil', null],
+      ['foil:etched', 'Holofoil', 'etched'], ['foil:textured', 'Holofoil', 'textured'],
+      ['foil:surge', 'Holofoil', 'surge'], ['foil:galaxy', 'Holofoil', 'galaxy'],
+      ['foil:halo', 'Holofoil', 'halo'], ['foil:raised', 'Holofoil', 'raised'],
+      ['foil:neon_ink', 'Holofoil', 'neon_ink'], ['foil:double_rainbow', 'Holofoil', 'double_rainbow'],
+    ]) {
+      const entry = value === 'Holofoil' ? { ...card, printing: 'Holofoil', foil_treatment: 'surge' }
+        : { ...card, printing: 'Holofoil', foil_treatment: 'traditional' };
+      await inspectorCase(entry, () => changeValue(host.querySelector('select[id$="-printing"]'), value), payload => {
+        assert(payload.printing === printing && payload.foil_treatment === treatment, `inspector saves the exact finish for ${value}`);
       });
     }
-    await inspectorCase({ ...card, printing: 'Holofoil', foil_treatment: 'surge' }, async () => {
-      assert(host.querySelector('select[id$="-printing"]').value === 'foil:surge', 'saved treatment selects its Printing option');
-      await changeValue(host.querySelector('#inspector-notes'), 'Saved foil');
-    }, payload => assert(payload.foil_treatment === 'surge', 'metadata edit preserves saved treatment'));
-    await inspectorCase({ ...card, printing: 'Holofoil', foil_treatment: null }, () => changeValue(host.querySelector('#inspector-notes'), 'Legacy foil'), payload => {
-      assert(payload.printing === 'Holofoil' && payload.foil_treatment === null, 'unrelated edits preserve unspecified legacy foil');
-    });
+    for (const [treatment, value] of [['surge', 'foil:surge'], ['traditional', 'Holofoil'], [null, 'Holofoil']]) {
+      const entry = { ...card, printing: 'Holofoil', foil_treatment: treatment };
+      storedEntries.set(entry.entry_id, { ...entry });
+      await inspectorCase(entry, async () => {
+        assert(host.querySelector('select[id$="-printing"]').value === value, 'saved treatment selects its available Printing option');
+        await changeValue(host.querySelector('#inspector-notes'), 'Saved foil');
+      }, payload => {
+        const saved = storedEntries.get(entry.entry_id);
+        assert(!('printing' in payload) && !('foil_treatment' in payload) && saved.notes === 'Saved foil' && saved.foil_treatment === treatment, `metadata edits preserve ${treatment ?? 'unspecified'} foil`);
+      });
+    }
     await inspectorCase(card, async () => {
       await changeValue(host.querySelector('#inspector-location'), '8');
       await changeValue(host.querySelector('#inspector-location'), '7');
@@ -270,7 +318,7 @@ export async function runFrontendMutationRegressions() {
         await chooseSecond();
         await changeValue(host.querySelector('#inspector-notes'), 'Only second entry');
       }, payload => {
-        assert(putTargets.at(-1) === 43 && payload.notes === 'Only second entry' && payload.printing === 'Holofoil' && payload.language === 'German' && !('quantity' in payload), 'metadata-only stack save must target selected original entry only');
+        assert(putTargets.at(-1) === 43 && payload.notes === 'Only second entry' && storedEntries.get(43).printing === 'Holofoil' && payload.language === 'German' && !('quantity' in payload), 'metadata-only stack save must target selected original entry only');
       });
       await inspectorCase(stack, async () => {
         await chooseSecond();

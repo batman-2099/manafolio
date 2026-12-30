@@ -214,7 +214,7 @@ Use this helper for a multi-statement invariant rather than issuing ad hoc `BEGI
 
 Current transactional workflows include complete deck editor saves, AI deck saves/replacements, precon import, collection import, account restore, container import/move, Physical/Graveyard whole-container transfer, manual card swaps, and bulk purchase-cost allocation. Settings and admin account updates validate the entire request before a single SQL update. Ordinary collection imports can report individual failures while saving valid entries; precon import with deck creation rejects unresolved cards rather than saving a partial deck.
 
-Collection add/edit and storage create/settings/resort operations also keep their related writes in one transaction. Provider resolution happens before collection-add transactions. A multi-request frontend container-settings save can still partially succeed across requests: the dialog retains the draft and reloads current compartments before retrying. Deck deletion uses one owner-scoped `DELETE`; existing foreign-key cascades remove dependent records atomically.
+Collection add/edit and storage create/settings/resort operations also keep their related writes in one transaction. Provider resolution happens before collection-add transactions. Container settings save the desired compartment count and capacity together with location changes and any resulting card moves. Deck deletion uses one owner-scoped `DELETE`; existing foreign-key cascades remove dependent records atomically.
 
 Container deletion and flat compartment PATCH updates/evictions are atomic. Nested compartment PUT retains its existing non-evicting behavior; do not change that external API policy implicitly. A rejected flat PATCH leaves settings and placements unchanged.
 

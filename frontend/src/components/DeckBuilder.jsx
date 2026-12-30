@@ -9,7 +9,7 @@ import { ownedImportIndex, findOwnedImportCard, buildDeckExport, parseDeckLine }
 import { deckContainers } from '../utils/deckContainers';
 import { getSlotNumber } from '../utils/getSlotNumber';
 import { isGameEnabled } from '../utils/games';
-import { MTG_FORMATS, defaultDeckSize } from '../utils/cardOptions';
+import { MTG_FORMATS, defaultDeckSize, isCommanderFormat } from '../utils/cardOptions';
 import { preconFormat } from '../utils/preconFormat';
 import CardImage from './CardImage';
 import { useT } from '../utils/i18n';
@@ -260,6 +260,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   const [newDeckImportText, setNewDeckImportText] = useState('');
   const [newDeckImportFormat, setNewDeckImportFormat] = useState('plain');
   const manaBoxFileRef = useRef(null);
+  const [manaBoxFile, setManaBoxFile] = useState(null);
   const [showImportDecklistArea, setShowImportDecklistArea] = useState(false);
   const [newDeckPreconFile, setNewDeckPreconFile] = useState('');
   const [showPreconPicker, setShowPreconPicker] = useState(false);
@@ -595,6 +596,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   };
 
   const closeCreateModal = () => {
+    setManaBoxFile(null);
     setCreateDeckError(null);
     setNewDeckName('');
     setNewDeckDesc('');
@@ -652,7 +654,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
 
   const handleCreateDeck = async (e) => {
     e.preventDefault();
-    if (creatingDeck || !newDeckName.trim()) return;
+    if (creatingDeck || manaBoxFile || !newDeckName.trim()) return;
     const targetSize = Number(newDeckTargetSize);
     if (!Number.isInteger(targetSize) || targetSize < 1 || targetSize > 300) {
       setCreateDeckError(t('deck.invalidTargetSize'));
@@ -697,19 +699,22 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     }
   };
 
-  const handleManaBoxDeckFile = async (event) => {
-    const file = event.target.files[0];
-    if (!file) return;
-    event.target.value = '';
-    try {
-      setNewDeckImportText(await file.text());
-      setNewDeckImportFormat('manabox');
+  useEffect(() => {
+    if (!manaBoxFile) return;
+    let cancelled = false;
+    manaBoxFile.text().then(text => {
+      if (cancelled) return;
+      setNewDeckImportText(text);
       setNewDeckPreconFile('');
       setNewDeckArchidekt(null);
-    } catch {
+      setManaBoxFile(null);
+    }, () => {
+      if (cancelled) return;
+      setManaBoxFile(null);
       showToast(t('settings.errReadFile'), 'error');
-    }
-  };
+    });
+    return () => { cancelled = true; };
+  }, [manaBoxFile, showToast, t]);
 
   const handleApplyDeckProperties = async () => {
     if (!activeDeck || !deckDraft?.name.trim() || editorBusy) return;
@@ -742,7 +747,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     setActiveDeck(deck => ({
       ...deck, ...deckDraft, name: deckDraft.name.trim(), target_size: Number(deckDraft.target_size), cards,
       ...(deckDraft.inventory_type !== deck.inventory_type ? { container_id: null, container_name: null } : {}),
-      commander_card_id: /commander|edh|brawl/i.test(deckDraft.format) ? deck.commander_card_id : null
+      commander_card_id: isCommanderFormat(deckDraft.format) ? deck.commander_card_id : null
     }));
     setDeckDraft(null);
   };
@@ -1679,7 +1684,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     <CardImage card={commanderCard} style={{ display: 'block', width: '100%', aspectRatio: '0.718', objectFit: 'contain', borderRadius: '7px' }} />
                   </button>
                 )}
-                {/commander|edh|brawl/i.test(activeDeck.format || '') && (
+                {isCommanderFormat(activeDeck.format) && (
                   <div className="deck-commander-field">
                     <label htmlFor="deck-commander">{t('deck.commander')}</label>
                     <select id="deck-commander" className="input-control" value={activeDeck.commander_card_id || ''} disabled={editorBusy} onChange={e => handleCommanderChange(e.target.value)}>
@@ -2781,6 +2786,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     <MtgDeckImport
                       showToast={showToast}
                       onChoose={(deck) => {
+                        setManaBoxFile(null);
                         setNewDeckPreconFile(deck.fileName);
                         setNewDeckArchidekt(null);
                         setNewDeckName(deck.name);
@@ -2818,6 +2824,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                         value={newDeckImportFormat}
                         onChange={(e) => {
                           const format = e.target.value;
+                          setManaBoxFile(null);
                           setNewDeckImportFormat(format);
                           setNewDeckPreconFile('');
                           setNewDeckArchidekt(null);
@@ -2833,7 +2840,10 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                           <button type="button" className="btn btn-secondary" onClick={() => manaBoxFileRef.current?.click()}>
                             <Upload size={13} aria-hidden="true" /> {t('deck.chooseManaBoxFile')}
                           </button>
-                          <input ref={manaBoxFileRef} type="file" accept=".txt,text/plain" onChange={handleManaBoxDeckFile} hidden />
+                          <input ref={manaBoxFileRef} type="file" accept=".txt,text/plain" hidden onChange={event => {
+                            if (event.target.files[0]) setManaBoxFile(event.target.files[0]);
+                            event.target.value = '';
+                          }} />
                         </>
                       )}
                     </div>
@@ -2844,6 +2854,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                       placeholder={t('deck.pasteDecklistPlaceholder')}
                       value={newDeckImportText}
                       onChange={(e) => {
+                        setManaBoxFile(null);
                         setNewDeckImportText(e.target.value);
                         setNewDeckPreconFile('');
                         setNewDeckArchidekt(null);
@@ -2859,7 +2870,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() => { setArchidektUrl(newDeckArchidekt?.url || ''); setShowArchidektModal(true); }}
+                  onClick={() => { setManaBoxFile(null); setArchidektUrl(newDeckArchidekt?.url || ''); setShowArchidektModal(true); }}
                   style={{ width: '100%', minHeight: '48px', justifyContent: 'flex-start', fontSize: 'var(--text-md)', borderColor: 'var(--accent-yellow)', color: 'var(--accent-yellow)' }}
                 >
                   <Download size={20} aria-hidden="true" style={{ flexShrink: 0 }} />
@@ -2872,7 +2883,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
               {createDeckError && <p role="alert" className="deck-source-error" style={{ margin: '0.75rem 0' }}>{createDeckError}</p>}
               <div className="deck-create-footer">
                 <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={closeCreateModal}>{t('common.cancel')}</button>
-                <button type="submit" className="btn btn-primary" style={{ flex: 2, fontWeight: 700 }}>{t(creatingDeck ? 'deck.saving' : 'deck.createDeck')}</button>
+                <button type="submit" className="btn btn-primary" disabled={!!manaBoxFile} style={{ flex: 2, fontWeight: 700 }}>{t(manaBoxFile ? 'common.loading' : creatingDeck ? 'deck.saving' : 'deck.createDeck')}</button>
               </div>
               </fieldset>
             </form>

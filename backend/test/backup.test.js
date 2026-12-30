@@ -6,7 +6,7 @@ const path = require('path');
 const express = require('express');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'manafolio-backup-'));
 process.env.DB_PATH = path.join(directory, 'test.db');
-process.env.BACKUP_KEEP_LAST = '2';
+process.env.BACKUP_KEEP_LAST = '-1';
 const db = require('../src/db');
 const backup = require('../src/backup');
 const { generateSession } = require('../src/utils/authHelpers');
@@ -25,8 +25,22 @@ async function main() {
   fs.mkdirSync(filePath(folder));
   if (process.platform !== 'win32') fs.symlinkSync(filePath(historical), filePath(link));
   assert.deepStrictEqual(backup.listBackups().map(b => b.file), [historical]);
+  const before = fs.readdirSync(backup.BACKUP_DIR).sort();
+  const run = db.run;
+  db.run = async (...args) => {
+    await run(...args);
+    assert.deepStrictEqual(backup.listBackups().map(b => b.file), [historical], 'unpublished snapshot is not downloadable');
+    throw new Error('Interrupted snapshot');
+  };
+  try {
+    await assert.rejects(backup.createBackup(), /Interrupted snapshot/);
+  } finally {
+    db.run = run;
+  }
+  assert.deepStrictEqual(fs.readdirSync(backup.BACKUP_DIR).sort(), before);
   const first = await backup.backupIfDue(24);
   assert.ok(first.size > 0);
+  process.env.BACKUP_KEEP_LAST = '2';
   assert.strictEqual(path.dirname(path.join(backup.BACKUP_DIR, first.file)), path.join(directory, 'backups'));
   assert.strictEqual(await backup.backupIfDue(24), null, 'a recent backup is not repeated, whatever the uptime');
   assert.strictEqual(backup.listBackups().length, 2);
@@ -45,6 +59,10 @@ async function main() {
   for (const file of unrelated) assert.strictEqual(fs.readFileSync(filePath(file), 'utf8'), 'preserved');
   assert(fs.statSync(filePath(folder)).isDirectory());
   if (process.platform !== 'win32') assert(fs.lstatSync(filePath(link)).isSymbolicLink());
+
+  const snapshots = await Promise.all([backup.createBackup(), backup.createBackup()]);
+  assert.notEqual(snapshots[0].file, snapshots[1].file, 'concurrent requests publish distinct snapshots');
+  assert.deepStrictEqual(backup.listBackups('test').map(b => b.file).sort(), snapshots.map(b => b.file).sort());
 
   const { lastID } = await db.run(`INSERT INTO users (username, password_hash, role, share_token)
     VALUES ('operator', 'unused', 'admin', 'operator-share')`);

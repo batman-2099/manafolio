@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { CONDITIONS, getPrintings, getLanguageNamesForGame, GRADERS, GRADES } from '../utils/cardOptions';
+import { CONDITIONS, PRINTINGS, getLanguageNamesForGame, GRADERS, GRADES } from '../utils/cardOptions';
 import { useT } from '../utils/i18n';
 import ReverseTokenField from './ReverseTokenField';
 import { isMtgToken } from '../utils/tokenFaces';
@@ -22,7 +22,6 @@ export default function CardEntryFields({
   const { t } = useT();
   const fieldId = useId();
   const stacked = variant === 'stacked';
-  const printings = getPrintings();
   const gameLanguages = getLanguageNamesForGame(game);
   const groupStyle = stacked ? { marginBottom: 0 } : undefined;
   // Grading is opt-in per caller: the scanner's quick-add has no room for it and a
@@ -73,7 +72,7 @@ export default function CardEntryFields({
     <div className="form-group" style={groupStyle}>
       <label htmlFor={`${fieldId}-printing`}>{t('card.printing')}</label>
       <select id={`${fieldId}-printing`} className="select-control" disabled={disabled} value={printing} onChange={(e) => onPrinting(e.target.value)}>
-        {printings.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+        {PRINTINGS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
       </select>
     </div>
   );

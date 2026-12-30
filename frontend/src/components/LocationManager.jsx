@@ -202,6 +202,14 @@ function slotSummary(occupied, t) {
 function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId, setSelectedLocationId, focusEntryId, inventoryType = 'collection', onInventoryTypeChange, onOpenDeck }) {
   const { t, locale } = useT();
   const isArchive = inventoryType === 'graveyard';
+  const [localRefresh, setLocalRefresh] = useState(0);
+  const refreshKey = `${inventoryType}:${statsTrigger}:${localRefresh}`;
+  const refreshAll = () => setLocalRefresh(value => value + 1);
+  // App advances statsTrigger on update. Only standalone views need a local refresh too.
+  const notifyChange = () => {
+    onUpdate?.();
+    if (statsTrigger == null || !onUpdate) refreshAll();
+  };
   const [locationData, setLocationData] = useState({ inventoryType: null, items: [] });
   const [locationStatus, setLocationStatus] = useState({ inventoryType, loading: true, error: false });
   const locationsRequest = useRef(0);
@@ -220,14 +228,12 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
   const activeLocationRef = useRef(activeLocationId);
   activeLocationRef.current = activeLocationId;
   const compartments = useMemo(() => compartmentData.locationId === activeLocationId && compartmentData.inventoryType === inventoryType ? compartmentData.items : [], [compartmentData, activeLocationId, inventoryType]);
-  const [allCards, setAllCards] = useState([]);
-  const [loadedCardsKey, setLoadedCardsKey] = useState(null);
-  const [cardsError, setCardsError] = useState(false);
-  const cardsRequest = useRef(0);
+  const [cardData, setCardData] = useState({ items: [] });
+  const allCards = cardData.items;
+  const cardsReady = cardData.inventoryType === inventoryType;
+  const cardsError = cardData.error;
   const containerMenuButton = useRef(null);
   const [labelContainer, setLabelContainer] = useState(null);
-  const cardsKey = inventoryType;
-  const cardsReady = loadedCardsKey === cardsKey;
   const [setsList, setSetsList] = useState([]);
   const [showGallery, setShowGallery] = useState(true);
   const galleryOrigin = useRef(null);
@@ -286,7 +292,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     const requests = unitsRequest;
     fetchStorageUnits();
     return () => { requests.current++; };
-  }, [fetchStorageUnits, statsTrigger]);
+  }, [fetchStorageUnits, refreshKey]);
   const [coverLocation, setCoverLocation] = useState(null);
   const [savingCover, setSavingCover] = useState(false);
   const [unitCoverChoices, setUnitCoverChoices] = useState([]);
@@ -428,10 +434,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     runBulk: runUnsortedBulk,
   } = useMultiSelect({
     showToast,
-    onChanged: () => {
-      onUpdate && onUpdate();
-      refreshAll();
-    }
+    onChanged: notifyChange,
   });
 
   // Multi-select over cards inside the open container. A locked container blocks
@@ -439,7 +442,10 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
   const storage = useMultiSelect({
     showToast,
     guard: () => selectedLoc?.locked ? t('loc.lockedSelectHint') : null,
-    onChanged: () => { storage.exitSelectMode(); refreshAll(); onUpdate(); },
+    onChanged: ({ partial }) => {
+      if (!partial) storage.exitSelectMode();
+      notifyChange();
+    },
   });
 
   const activateUnsortedCard = (card) => {
@@ -602,23 +608,6 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     }
   }, [inventoryType]);
 
-  const fetchAllCards = useCallback(async () => {
-    const request = ++cardsRequest.current;
-    setCardsError(false);
-    try {
-      const res = await fetch(`/api/collection?list_type=${inventoryType}`);
-      if (!res.ok) throw new Error('Failed to load collection cards');
-      const cards = await res.json();
-      if (request === cardsRequest.current) {
-        setAllCards(cards);
-        setLoadedCardsKey(cardsKey);
-      }
-    } catch (err) {
-      console.error(err);
-      if (request === cardsRequest.current) setCardsError(true);
-    }
-  }, [inventoryType, cardsKey]);
-
   const fetchCompartments = useCallback(async (locId) => {
     if (activeLocationRef.current !== locId || inventoryRef.current !== inventoryType) return;
     const request = ++compartmentsRequest.current;
@@ -634,7 +623,6 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       if (request === compartmentsRequest.current && activeLocationRef.current === locId && inventoryRef.current === inventoryType) {
         setCompartmentData({ locationId: locId, inventoryType, items });
         setCompartmentStatus({ locationId: locId, inventoryType, loading: false, error: false });
-        return items;
       }
     } catch (err) {
       console.error(err);
@@ -649,30 +637,45 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
   const needsCards = !showGallery || showCreate || (!!coverLocation && !coverLocation.isUnit)
     || (!!focusEntryId && focusNavRef.current !== focusEntryId);
 
-  const refreshAll = async () => {
-    if (!needsCards) {
-      cardsRequest.current++;
-      setLoadedCardsKey(null);
-    }
-    await Promise.all([fetchLocations(), needsCards ? fetchAllCards() : null]);
-    if (activeLocationId) await fetchCompartments(activeLocationId);
-  };
-
   useEffect(() => {
     const requests = locationsRequest;
     fetchLocations();
     return () => { requests.current++; };
-  }, [statsTrigger, fetchLocations]);
+  }, [refreshKey, fetchLocations]);
 
   useEffect(() => {
-    if (needsCards && !cardsReady) fetchAllCards();
-  }, [needsCards, cardsReady, fetchAllCards]);
+    // Cache the outcome, including failure, until Retry or the next mutation.
+    if (cardData.key === refreshKey) return;
+    if (!needsCards) {
+      if (cardData.key != null) setCardData({ items: [] });
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch(`/api/collection?list_type=${inventoryType}`, { signal })
+      .then(response => {
+        if (!response.ok) throw new Error('Failed to load collection cards');
+        return response.json();
+      })
+      .then(items => {
+        if (!signal.aborted) setCardData({ key: refreshKey, inventoryType, items });
+      })
+      .catch(error => {
+        if (signal.aborted) return;
+        console.error(error);
+        setCardData({ key: refreshKey, error: true, items: [] });
+        setInspectorCard(null);
+        setPickedEntryId(null);
+        setFilingMode(false);
+      });
+    return () => controller.abort();
+  }, [needsCards, cardData.key, refreshKey, inventoryType]);
 
   useEffect(() => {
     const requests = compartmentsRequest;
     fetchCompartments(activeLocationId);
     return () => { requests.current++; };
-  }, [activeLocationId, statsTrigger, fetchCompartments]);
+  }, [activeLocationId, refreshKey, fetchCompartments]);
 
   useEffect(() => {
     if (selectedLocationId) {
@@ -811,9 +814,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       if (res.ok) {
         showToast(t('loc.containerCreated'), 'success');
         setShowCreate(false);
-        await fetchLocations();
         setActiveLocationId(data.id);
-        onUpdate();
+        notifyChange();
       } else {
         showToast(data.error || t('loc.errCreate'), 'error');
       }
@@ -839,8 +841,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       if (!response.ok) throw new Error(data.error || t('loc.errCreateDeck'));
       setContainerDeckDraft(null);
       showToast(t('deck.created'), 'success');
-      refreshAll();
-      onUpdate?.();
+      notifyChange();
     } catch (error) {
       setContainerDeckError(error.message || t('loc.errCreateDeck'));
     } finally {
@@ -875,8 +876,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       showToast(data.message, 'success');
       setShowCreate(false);
       setActiveLocationId(data.id);
-      await refreshAll();
-      onUpdate();
+      notifyChange();
     } catch (error) {
       console.error(error);
       showToast(error.message, 'error');
@@ -911,8 +911,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
           missing: items.reduce((total, row) => total + row.unmoved, 0)
         };
       });
-      await refreshAll();
-      onUpdate();
+      notifyChange();
     } catch (error) {
       console.error(error);
       showToast(error.message || t('loc.errMove'), 'error');
@@ -959,8 +958,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       if (res.ok) {
         showToast(t('loc.containerDeleted', { name }), 'success');
         if (activeLocationId === locId) setActiveLocationId(null);
-        await refreshAll();
-        onUpdate();
+        notifyChange();
       } else {
         showToast(t('loc.errDelete'), 'error');
       }
@@ -1093,7 +1091,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ compartment_id: compartmentId })
       });
-      if (res.ok) { showToast(t('loc.cardMoved'), 'success'); await refreshAll(); }
+      if (res.ok) { showToast(t('loc.cardMoved'), 'success'); refreshAll(); }
       else {
         const errData = await res.json().catch(()=>({}));
         showToast(errData.error || t('loc.errMove'), 'error');
@@ -1133,7 +1131,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       if (res.ok) {
         showToast(body.swap_with ? t('loc.cardsSwapped') : (data.placement?.label ? `${t('loc.placed')} → ${data.placement.label}` : t('loc.placed')), 'success');
         setPickedEntryId(null);
-        await refreshAll(); onUpdate();
+        notifyChange();
       } else {
         showToast(data.error || t('loc.errPlace'), 'error');
       }
@@ -1173,7 +1171,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       }
       showToast(t('loc.movedToUnsorted'), 'success');
       setPickedEntryId(null);
-      await refreshAll(); onUpdate();
+      notifyChange();
     } catch (err) { console.error(err); showToast(t('loc.errPlace'), 'error'); }
   };
 
@@ -1338,8 +1336,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
         const data = await res.json().catch(() => ({}));
         showToast(data.evicted ? `${t('loc.rulesUpdated')} ${t('loc.movedToUnsortedCount', { count: data.evicted })}` : t('loc.rulesUpdated'), 'success');
         setRulesComp(null);
-        await refreshAll();
-        onUpdate();
+        notifyChange();
       } else {
         showToast(t('loc.errRowRules'), 'error');
       }
@@ -1356,7 +1353,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
         body: JSON.stringify({ entry_ids: unsortedCards.map(c => c.entry_id) })
       });
       const data = await res.json();
-      if (res.ok) { showToast(data.message, 'success'); await refreshAll(); onUpdate(); }
+      if (res.ok) { showToast(data.message, 'success'); notifyChange(); }
       else showToast(data.error || t('loc.errFileBatch'), 'error');
     } catch (err) { console.error(err); showToast(t('loc.errFileBatch'), 'error'); }
   };
@@ -1399,7 +1396,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     } else {
       showToast(t('loc.filingComplete'), 'success');
       setFilingMode(false);
-      onUpdate();
+      notifyChange();
     }
   };
 
@@ -1438,7 +1435,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
         body: JSON.stringify({ location_id: locationId, compartment_id: compartmentId, position })
       });
       if (res.ok) {
-        await refreshAll();
+        if (filingIndex < filingQueue.length - 1) refreshAll();
         advanceFiling();
       } else {
         showToast(t('loc.errFileCard'), 'error');
@@ -1457,9 +1454,8 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       });
       if (res.ok) {
         const data = await res.json();
-        await refreshAll();
-        if (!Array.isArray(data) || data.length === 0) { showToast(t('loc.nothingToResort'), 'status'); return; }
-        onUpdate();
+        if (!Array.isArray(data) || data.length === 0) { refreshAll(); showToast(t('loc.nothingToResort'), 'status'); return; }
+        notifyChange();
         showToast(t('loc.resorted'), 'success');
       } else {
         showToast(t('loc.errResort'), 'error');
@@ -1492,42 +1488,19 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
     };
     const trimmedName = (nameDraft || '').trim();
     if (trimmedName && trimmedName !== selectedLoc.name) fields.name = trimmedName;
+    if (countDraft && Number(countDraft) !== compartments.length) fields.compartment_count = Number(countDraft);
+    if (capacityDraft && compartments.some(comp => comp.capacity !== Number(capacityDraft))) {
+      fields.compartment_capacity = Number(capacityDraft);
+    }
 
     try {
-      // Re-read before each attempt: a previous save may have applied only some pages.
-      const currentCompartments = await fetchCompartments(selectedLoc.id);
-      if (!currentCompartments) throw new Error(t('loc.errLoadCompartments'));
       const response = await fetch(`/api/locations/${selectedLoc.id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields)
       });
       await checkStorageResponse(response, t('loc.errUpdateContainer'));
       const data = await response.json().catch(() => ({}));
 
-      const capNum = parseInt(capacityDraft, 10);
-      if (capNum > 0 && currentCompartments.some(comp => comp.capacity !== capNum)) {
-        const response = await fetch(`/api/compartments/${currentCompartments[0].id}?updateAll=true`, {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capacity: capNum })
-        });
-        await checkStorageResponse(response, t('loc.errResizeRows'));
-      }
-
-      const targetCount = parseInt(countDraft, 10);
-      if (targetCount > currentCompartments.length) {
-        for (let i = currentCompartments.length; i < targetCount; i++) {
-          const response = await fetch(`/api/locations/${selectedLoc.id}/compartments`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
-          });
-          await checkStorageResponse(response, t('loc.errPageCount'));
-        }
-      } else if (targetCount > 0 && targetCount < currentCompartments.length) {
-        for (const comp of currentCompartments.slice(targetCount).reverse()) {
-          const response = await fetch(`/api/locations/${selectedLoc.id}/compartments/${comp.id}`, { method: 'DELETE' });
-          await checkStorageResponse(response, t('loc.errPageCount'));
-        }
-      }
-
-      await refreshAll();
-      onUpdate();
+      notifyChange();
       showToast(data.evicted ? `${t('loc.containerUpdated')} ${t('loc.movedToUnsortedCount', { count: data.evicted })}` : t('loc.containerUpdated'), 'success');
       setShowRulesModal(false);
       if (sortChanged && newSort !== 'custom' && (selectedLoc.occupied_slots ?? selectedLoc.total_cards ?? 0) > 0) {
@@ -1537,8 +1510,6 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       console.error(err);
       setSettingsError(err.message || t('loc.errUpdateContainer'));
       showToast(err.message || t('loc.errUpdateContainer'), 'error');
-      await refreshAll();
-      onUpdate();
     } finally {
       setSavingSettings(false);
     }
@@ -1595,7 +1566,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
   if (needsCards && !cardsReady && cardsError) return (
     <section>
       <p role="alert">{t('loc.errLoadCards')}</p>
-      <button type="button" className="btn btn-secondary" onClick={fetchAllCards}>{t('loc.retry')}</button>
+      <button type="button" className="btn btn-secondary" onClick={() => setCardData({ items: [] })}>{t('loc.retry')}</button>
       <button type="button" className="btn btn-secondary" onClick={() => {
         setShowGallery(true);
         setShowCreate(false);
@@ -1617,10 +1588,9 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       ))}
     </div>
   );
-  const unitDialog = unitDraft && <StorageUnitDialog key={`${unitDraft.mode}:${unitDraft.id || 'new'}`} draft={unitDraft} units={storageUnits} onChooseCover={() => { setCoverLoading(true); setCoverLocation({ ...storageUnits.find(unit => unit.id === unitDraft.id), isUnit: true }); }} onClose={() => setUnitDraft(null)} onDeleted={() => (unitNavigationSelect.current?.getClientRects().length ? unitNavigationSelect.current : ungroupedButton.current)?.focus()} onSaved={async () => {
+  const unitDialog = unitDraft && <StorageUnitDialog key={`${unitDraft.mode}:${unitDraft.id || 'new'}`} draft={unitDraft} units={storageUnits} onChooseCover={() => { setCoverLoading(true); setCoverLocation({ ...storageUnits.find(unit => unit.id === unitDraft.id), isUnit: true }); }} onClose={() => setUnitDraft(null)} onDeleted={() => (unitNavigationSelect.current?.getClientRects().length ? unitNavigationSelect.current : ungroupedButton.current)?.focus()} onSaved={() => {
     if (unitDraft.mode === 'delete' && String(unitDraft.id) === unitFilter) setUnitFilter('none');
-    await Promise.all([fetchStorageUnits(), fetchLocations()]);
-    onUpdate();
+    notifyChange();
   }} />;
   const selectedUnit = storageUnits.find(unit => String(unit.id) === unitFilter);
   const unitsFeedback = unitsError ? <div className="read-state" role="alert">
@@ -1872,11 +1842,10 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
       onDragEnd={handleDragEnd}
     >
     {importReview}
-    {stocktakeLocation && <StocktakeDialog location={stocktakeLocation} onClose={() => { setStocktakeLocation(null); refreshAll(); onUpdate(); }} onApplied={() => {
+    {stocktakeLocation && <StocktakeDialog location={stocktakeLocation} onClose={() => setStocktakeLocation(null)} onApplied={() => {
       setStocktakeLocation(null);
       showToast(t('stocktake.saved'), 'success');
-      refreshAll();
-      onUpdate?.();
+      notifyChange();
     }} />}
     {labelContainer && <ContainerLabel container={labelContainer} onClose={() => setLabelContainer(null)} returnFocus={containerMenuButton.current} />}
     <div className="storage-workspace-grid">
@@ -2089,7 +2058,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
             <SortBuilder value={sortDraft} onChange={setSortDraft} />
             <FilterBuilder value={filterDraft} onChange={setFilterDraft} setsList={setsList} fieldOptions={filterFieldOptions} />
 
-            {settingsError && <div role="alert"><p>{settingsError}</p><p>{t('loc.settingsPartialFailure')}</p></div>}
+            {settingsError && <p role="alert">{settingsError}</p>}
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
               <button type="button" className="btn btn-secondary" onClick={() => setShowRulesModal(false)}>{t('common.cancel')}</button>
               <button type="submit" className="btn btn-primary">{t('admin.saveSettings')}</button>
@@ -2307,7 +2276,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
                   <button key={t('deck.createDeck')} type="button" className="kebab-item" onClick={() => { containerMenuButton.current?.focus(); setShowKebabMenu(false); setContainerDeckError(''); setContainerDeckDraft({ location_id: selectedLoc.id, name: selectedLoc.name, format: 'Casual' }); }}>
                     <Layers size={14} aria-hidden="true" /> {t('deck.createDeck')}
                   </button>,
-                  <button key={t('loc.containerSettings')} type="button" className="kebab-item" disabled={!!selectedLoc.locked} onClick={() => {
+                  <button key={t('loc.containerSettings')} type="button" className="kebab-item" disabled={!!selectedLoc.locked || compartmentsLoading || compartmentsError} onClick={() => {
                     containerMenuButton.current?.focus();
                     setShowKebabMenu(false);
                     let sDraft = [];
@@ -3284,7 +3253,7 @@ function LocationManager({ statsTrigger, onUpdate, showToast, selectedLocationId
         cards={inspectorCards}
         onNavigate={setInspectorCard}
         onClose={() => setInspectorCard(null)}
-        onUpdate={() => { refreshAll(); onUpdate?.(); }}
+        onUpdate={notifyChange}
         showToast={showToast}
         onViewStorage={(card) => {
           setInspectorCard(null);

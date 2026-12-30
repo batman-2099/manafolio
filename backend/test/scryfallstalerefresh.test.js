@@ -19,7 +19,7 @@ const raw = {
   id: '11111111-1111-4111-8111-111111111111', name: 'Refresh A', set: 'tst',
   collector_number: '1', lang: 'en', image_uris: {}, prices: { usd: '1.00' },
 };
-const empty = { data: { data: [], not_found: [] } };
+const misses = identifiers => ({ data: { data: [], not_found: identifiers } });
 const timestamp = age => new Date(now - age).toISOString().slice(0, 19).replace('T', ' ');
 const search = name => api.searchCards({ name, lang: 'English' });
 // A queued no-network request is a barrier for every refresh already scheduled by search.
@@ -34,7 +34,7 @@ async function main() {
     await api.cacheCards([api.normalizeCard(raw)]);
     api.client.get = async () => ({ data: {} });
     let batches = [];
-    api.client.post = async (_url, body) => { batches.push(body.identifiers); return empty; };
+    api.client.post = async (_url, body) => { batches.push(body.identifiers); return misses(body.identifiers); };
     for (const [timezone, age, expected] of [
       ['America/New_York', ageLimit + 60 * 60 * 1000, 1],
       ['Asia/Tokyo', ageLimit - 60 * 60 * 1000, 0],
@@ -57,7 +57,7 @@ async function main() {
     api.client.post = async (_url, body) => {
       batches.push(body.identifiers);
       await blocked;
-      return empty;
+      return misses(body.identifiers);
     };
     await search('Refresh A');
     const overlapping = await Promise.all([search('Refresh'), search('Refresh'), search('Refresh A')]);

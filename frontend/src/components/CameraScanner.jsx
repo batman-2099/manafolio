@@ -4,7 +4,7 @@ import { Camera, RefreshCw, AlertTriangle, X, Zap, ZapOff, Settings, ScanLine, L
 import { getCardDisplayName } from '../utils/langHelper';
 import { marketPriceText, priceText } from '../utils/formatPrice';
 import { resolveCardPrice, getPrintingPrice } from '../utils/resolveCardPrice';
-import { CONDITIONS, getPrintings, BASE_PRINTINGS, decodePrinting, encodePrinting } from '../utils/cardOptions';
+import { CONDITIONS, PRINTINGS, BASE_PRINTINGS, decodePrinting, encodePrinting } from '../utils/cardOptions';
 import CardEntryFields from './CardEntryFields';
 import { pairedCardName, reverseFace } from '../utils/tokenFaces';
 import { useReverseTokenPrompt } from '../utils/useReverseTokenPrompt';
@@ -542,6 +542,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
     bestFrame.current = null;
     lastRawQuad.current = null;
     steadyFrames.current = 0;
+    emptyFrames.current = 0;
     smoothed.current = null;
   }, [scanLang, scanSetParam, scanDetail, autoAdd, autoScan, priceCheck,
     guideOffset.x, guideOffset.y, guideAngle, guideScale, exposure, isTorchOn, zoom, zoomAdjusting, minFill, minSteady]);
@@ -778,7 +779,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
       if (stopped) return;
       // The pacing lives here, not after the submit: one frame in flight, and the
       // next grabbed only once this one has landed.
-      schedule(DETECT_INTERVAL_MS);
+      schedule(found.error ? DETECT_IDLE_MS : DETECT_INTERVAL_MS);
       // Say so, once, when the neural detector could not be loaded and the
       // contour fallback is carrying the outline. Silent degradation here looks
       // exactly like "the scanner got worse for no reason".
@@ -791,29 +792,22 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
         degradedWarned.current = true;
         console.warn(`Card detector degraded to contour fallback: ${found.degraded}`);
       }
-      if (!found.detected) {
+      if (found.error || !found.detected) {
         steadyFrames.current = 0;
         smoothed.current = null;
         lastRawQuad.current = null;
-        // A DEFINITE "no card", not an absence of information. The old contour
-        // detector always returned some quad and a bad one simply scored low, so
-        // "no answer" and "no card" were the same state and nulling this was
-        // harmless. Cornelius declines outright, and a null here reads as "the
-        // detector has not spoken yet", which frameWorthCapturing treats as
-        // permission to fire — auto-scan then photographed an empty desk.
-        bestFrame.current = { at: Date.now(), fill: 0, steady: 0, none: true };
-        // The frame emptying is the normal way a card is "finished": the user
-        // lifts it off the mat. Require a few consecutive empty frames so a
-        // hand passing over the card does not re-arm mid-scan.
-        emptyFrames.current += 1;
-        if (shouldRearm({ armed: autoArmed.current, emptyFrames: emptyFrames.current, quad: null, capturedQuad: capturedQuad.current })) {
+        // A failed reading breaks both streaks, but is not evidence the card left.
+        const empty = !found.error && found.detected === false;
+        bestFrame.current = empty ? { at: Date.now(), fill: 0, steady: 0, none: true } : null;
+        emptyFrames.current = empty ? emptyFrames.current + 1 : 0;
+        if (empty && shouldRearm({ armed: autoArmed.current, emptyFrames: emptyFrames.current, quad: null, capturedQuad: capturedQuad.current })) {
           autoArmed.current = true;
           capturedQuad.current = null;
           resolvedDupIdRef.current = null;
         }
         lastDrift.current = null;
         lastCorners.current = found.corners ?? null;
-        lastEngine.current = found.engine || "cornelius";
+        lastEngine.current = found.engine ?? null;
         setDetectQuad(null);
         refreshAutoState();
         return;
@@ -864,8 +858,8 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
           }
         }
       } catch {
-        // A dropped preview frame is not worth surfacing; the next tick retries.
-        if (!stopped) setDetectQuad(null);
+        onDetectResult({ error: true });
+        return;
       }
       // Nothing was submitted, so nothing will call back. Idle poll.
       schedule(DETECT_IDLE_MS);
@@ -1033,7 +1027,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
       if (!choice) {
         resolvedDupIdRef.current = card.id;
         autoArmed.current = false;
-        capturedQuad.current = lastRawQuad.current;
+        capturedQuad.current = lastRawQuad.current ?? capturedQuad.current;
         return;
       }
       selectedReverse = choice.reverseCard;
@@ -1718,7 +1712,8 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
           reverse_card_id: choice.reverseCard?.id || null,
           quantity: Number(quantity),
           condition,
-          ...decodePrinting(printing),
+          ...(!editingDraftId || printing !== encodePrinting(selectedCard.printing, selectedCard.foil_treatment)
+            ? decodePrinting(printing) : {}),
           language,
           purchase_price: Number(purchasePrice),
           location_id: null,
@@ -2430,7 +2425,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
                   <div className="form-group" style={{ marginBottom: 0, flex: 1, textAlign: 'left' }}>
                     <label htmlFor="scan-countdown-printing">{t('card.printing')}</label>
                     <select id="scan-countdown-printing" className="select-control" value={autoAddPrint} onChange={(e) => setAutoAddPrint(e.target.value)}>
-                      {getPrintings().map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                      {PRINTINGS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                     </select>
                   </div>
                 </div>
@@ -2817,7 +2812,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
                 <label>{t('card.printing')}
                   <select className="select-control" value={encodePrinting(draft.printing, draft.foil_treatment)}
                     disabled={draftBusy || draftAction !== null} onChange={event => updateDraftPrinting(draft, event.target.value)}>
-                    {getPrintings().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    {PRINTINGS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </label>
                 <button type="button" className="btn btn-secondary" disabled={draftBusy || draftAction !== null} onClick={() => discardDraft(draft)}>
@@ -2906,7 +2901,7 @@ function CameraScanner({ onAddSuccess, showToast, mode = 'collection' }) {
                     className="quick-add-preview-img"
                   />
                   <div className="quick-add-preview-info">
-                    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('search.tcgMarketPrice', { printing: getPrintings().find(option => option.value === printing)?.label ?? printing })}</div>
+                    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('search.tcgMarketPrice', { printing: PRINTINGS.find(option => option.value === printing)?.label ?? printing })}</div>
                     <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--accent-yellow)', margin: '0.1rem 0' }}>
                       {marketPriceText(resolveCardPrice(selectedCard, printing), selectedCard.price_currency, t)}
                     </div>

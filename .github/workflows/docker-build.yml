@@ -51,6 +51,7 @@ jobs:
       # the raw docker commands below cannot use github.repository directly.
       # (metadata-action lowercases its own output, but imagetools does not.)
       - name: Resolve image name
+        if: github.event_name != 'pull_request'
         id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
@@ -66,6 +67,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract metadata (labels) for Docker
+        if: github.event_name != 'pull_request'
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -80,6 +82,8 @@ jobs:
           tags: manafolio-smoke:local
           load: true
           cache-from: type=gha,scope=${{ matrix.arch }}
+          # PRs stop after the native smoke check; export their cache here.
+          cache-to: ${{ github.event_name == 'pull_request' && format('type=gha,mode=max,scope={0}', matrix.arch) || '' }}
 
       - name: Smoke test image
         run: |
@@ -94,6 +98,7 @@ jobs:
           exit 1
 
       - name: Build and push image by digest
+        if: github.event_name != 'pull_request'
         id: build
         uses: docker/build-push-action@v6
         with:
@@ -109,7 +114,7 @@ jobs:
           # extra `unknown/unknown` platform rows once the tag is a manifest
           # list. Nothing consumes them here.
           provenance: false
-          outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+          outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
 
       # A file per digest, named after it, so `merge` can collect the set from
       # both legs without knowing which architectures ran.

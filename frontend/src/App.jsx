@@ -340,6 +340,17 @@ function App() {
     return () => { cancelled = true; };
   }, [pendingContainer, token, user?.id, shareToken, deckShareToken, showToast, t]);
 
+  const handleLoginSuccess = useCallback(async (newToken, newUser, revision = sessionRevision.current) => {
+    if (revision !== sessionRevision.current || localStorage.getItem('manafolio_token') !== token) return;
+    try { await clearSnapshot(); }
+    catch { showToast(t('offline.storageError'), 'error'); return; }
+    if (revision !== sessionRevision.current || localStorage.getItem('manafolio_token') !== token) return;
+    replaceSession(newToken, newUser);
+    localStorage.setItem('manafolio_token', newToken);
+    localStorage.setItem('manafolio_user', JSON.stringify(newUser));
+    setToast({ id: ++toastIdRef.current, message: t('toast.welcomeBack', { name: newUser.username }), kind: 'success' });
+  }, [replaceSession, showToast, t, token]);
+
   // Handle OIDC / SSO token in URL redirect
   useEffect(() => {
     try {
@@ -356,23 +367,14 @@ function App() {
           headers: { 'Authorization': `Bearer ${oidcToken}` }
         })
           .then(res => res.ok ? res.json() : Promise.reject(new Error('Failed to fetch profile')))
-          .then(async data => {
-            if (data.user && revision === sessionRevision.current && !localStorage.getItem('manafolio_token')) {
-              await clearSnapshot();
-              if (revision !== sessionRevision.current || localStorage.getItem('manafolio_token')) return;
-              replaceSession(oidcToken, data.user);
-              localStorage.setItem('manafolio_token', oidcToken);
-              localStorage.setItem('manafolio_user', JSON.stringify(data.user));
-              setToast({ id: ++toastIdRef.current, message: t('toast.welcomeBack', { name: data.user.username }), kind: 'success' });
-            }
-          })
+          .then(data => data.user && handleLoginSuccess(oidcToken, data.user, revision))
           .catch(err => {
             console.error('OIDC token verification failed:', err);
             showToast(t('login.errOidcFailed'), 'error');
           });
       }
     } catch { /* ignore URL parse error */ }
-  }, [t, token, showToast, replaceSession]);
+  }, [t, token, showToast, handleLoginSuccess]);
 
   useEffect(() => {
     if (!toast) return;
@@ -472,17 +474,6 @@ function App() {
     return () => window.removeEventListener('manafolio_logout', handleAutoLogout);
   }, [t, showToast, replaceSession]);
 
-
-  const handleLoginSuccess = async (newToken, newUser) => {
-    const revision = sessionRevision.current;
-    try { await clearSnapshot(); }
-    catch { showToast(t('offline.storageError'), 'error'); return; }
-    if (revision !== sessionRevision.current) return;
-    replaceSession(newToken, newUser);
-    localStorage.setItem('manafolio_token', newToken);
-    localStorage.setItem('manafolio_user', JSON.stringify(newUser));
-    setToast({ id: ++toastIdRef.current, message: t('toast.welcomeBack', { name: newUser.username }), kind: 'success' });
-  };
 
   const handleLogout = () => {
     if (navigationGuardRef.current?.() === false) return;

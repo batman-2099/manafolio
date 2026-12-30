@@ -130,6 +130,8 @@ router.post('/explain', sessionOnly, suggestionLimit, endpoint(async (req, res) 
     const provider = client(preferences.ai_provider);
     const options = { model: preferences.ai_model ?? undefined, reasoning_effort: preferences.ai_reasoning_effort ?? undefined,
       baseUrl: preferences.ai_ollama_url, signal: controller.signal };
+    // Only these providers discover models during the pre-artwork connection check.
+    if (provider === ollama || provider === hosted.gemini) options.modelLists = new Map();
     if (!(await provider.account(req.user.id, options)).connected) fail('Connect your AI account in Settings first.', 409);
     const { prompt, schema, images } = await cardExplanation.request(request, controller.signal);
     const output = await provider.suggest(req.user.id, prompt, schema, { ...options, images });

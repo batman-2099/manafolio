@@ -159,7 +159,16 @@ async function* searchPages(url, onProgress) {
       throw new Error('Invalid set catalog pagination');
     }
     visited.add(parsed.href);
-    const { data } = await scryGetRetried(url, { maxRedirects: 0 }, undefined, onProgress);
+    let response;
+    try {
+      response = await scryGetRetried(url, { maxRedirects: 0 }, undefined, onProgress);
+    } catch (error) {
+      // Only the first search can be empty. A missing continuation is a failed lookup.
+      if (visited.size === 1 && error.response?.status === 404 && error.response.data?.object === 'error'
+          && error.response.data.code === 'not_found') return;
+      throw error;
+    }
+    const { data } = response;
     if (!Array.isArray(data?.data) || !data.data.length || typeof data.has_more !== 'boolean') {
       throw new Error('Incomplete set catalog page');
     }
@@ -351,19 +360,15 @@ async function fetchSetScopedRows(rows, onProgress) {
       const exactNames = chunk.map(([name]) => `!"${name.replace(/"/g, '\\"')}"`).join(' or ');
       const url = `/cards/search?q=${encodeURIComponent(`e:${set} (${exactNames})`)}`;
       const resolved = new Set();
-      try {
-        for await (const data of searchPages(url, onProgress)) {
-          for (const raw of data?.data || []) {
-            const norm = normalizeCard(raw);
-            const name = [norm.name, raw.name].map(value => String(value || '').toLowerCase()).find(value => names.has(value));
-            if (!name || resolved.has(name)) continue;
-            resolved.add(name);
-            cards.push(norm);
-            for (const row of names.get(name)) pairs.push({ row, card: norm });
-          }
+      for await (const data of searchPages(url, onProgress)) {
+        for (const raw of data.data) {
+          const norm = normalizeCard(raw);
+          const name = [norm.name, raw.name].map(value => String(value || '').toLowerCase()).find(value => names.has(value));
+          if (!name || resolved.has(name)) continue;
+          resolved.add(name);
+          cards.push(norm);
+          for (const row of names.get(name)) pairs.push({ row, card: norm });
         }
-      } catch (error) {
-        if (error.response?.status !== 404) throw error;
       }
       if (onProgress) {
         processed += chunk.reduce((count, [, matchingRows]) => count + matchingRows.length, 0);
@@ -431,9 +436,15 @@ async function bulkFetchByIdentifier(rows, onProgress, { localFirst = false } = 
       byKey.get(key).push(row);
     }
 
-    const resp = await scryPostRetried('/cards/collection', { identifiers }, undefined, undefined, onProgress);
-    notFound += ((resp.data && resp.data.not_found) || []).length;
-    for (const raw of (resp.data && resp.data.data) || []) {
+    const { data } = await scryPostRetried('/cards/collection', { identifiers }, undefined, undefined, onProgress);
+    if (!Array.isArray(data?.data) || !Array.isArray(data.not_found)
+        || (data.has_more !== undefined && data.has_more !== false)
+        || data.not_found.some(item => !item?.id && !item?.name && !(item?.set && item.collector_number))) {
+      throw new Error('Incomplete Scryfall collection response');
+    }
+    notFound += data.not_found.length;
+    for (const raw of data.data) {
+      if (!raw?.id || !raw.name || !raw.set || !raw.collector_number) throw new Error('Incomplete Scryfall collection card');
       const norm = normalizeCard(raw);
       let matched = false;
       for (const key of [
@@ -449,6 +460,10 @@ async function bulkFetchByIdentifier(rows, onProgress, { localFirst = false } = 
         matched = true;
       }
       if (matched) cards.push(norm);
+    }
+    // One printing can satisfy several identifiers, even when returned only once.
+    if (byKey.size > data.not_found.length && data.data.length + data.not_found.length < identifiers.length) {
+      throw new Error('Incomplete Scryfall collection results');
     }
     onProgress?.({ stage: 'lookup', current: i + chunk.length, total: rows.length });
   }
@@ -694,7 +709,6 @@ async function getSetChecklist(setCode) {
   let total = null;
   const url = `/cards/search?q=${encodeURIComponent(`set:${setCode}`)}&unique=prints&include_extras=true&order=set`;
   for await (const data of searchPages(url)) {
-    if (!Array.isArray(data?.data) || !data.data.length || typeof data.has_more !== 'boolean') throw new Error('Incomplete set catalog');
     if (total === null) total = data.total_cards;
     if (!Number.isInteger(total) || total <= 0 || data.total_cards !== total) throw new Error('Incomplete set catalog total');
     for (const raw of data.data) {

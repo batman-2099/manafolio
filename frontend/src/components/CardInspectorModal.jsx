@@ -188,11 +188,12 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
   };
 
   const reverseCardId = reverseCard?.id ?? null;
+  const printingChanged = printing !== encodePrinting(card.printing, card.foil_treatment);
   const placementChanged = String(locationId) !== String(card.location_id || '') || listType !== (card.list_type || 'collection');
   const marketValueChanged = (marketValue === '' ? null : Number(marketValue)) !== (card.market_value == null ? null : Number(card.market_value));
   const dirty = mode === 'edit' && (
     Number(q) !== Number(card.quantity ?? 1) || condition !== (card.condition || 'Near Mint')
-    || printing !== encodePrinting(card.printing, card.foil_treatment) || language !== (card.language || 'English')
+    || printingChanged || language !== (card.language || 'English')
     || Number(purchasePrice) !== Number(card.purchase_price || 0) || reverseCardId !== (card.reverse_card_id ?? null)
     || placementChanged || !!isTrade !== !!card.is_trade || missing !== !!card.missing
     || notes !== (card.notes || '') || grader !== (card.grader || 'Raw') || grade !== String(card.grade ?? '')
@@ -269,7 +270,7 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
           ...(qNum !== (card.quantity ?? 1) ? { quantity: qNum } : {}),
           condition,
           ...(reverseCardId !== (card.reverse_card_id ?? null) ? { reverse_card_id: reverseCardId } : {}),
-          ...decodePrinting(printing),
+          ...(printingChanged ? decodePrinting(printing) : {}),
           language,
           purchase_price: parseFloat(purchasePrice) || 0,
           // Metadata saves must not re-file the copy. An inventory change still
@@ -408,6 +409,10 @@ function CardInspectorContent({ card, onClose, onUpdate, onDeleted, showToast, o
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || t('inspector.errAddDeck'));
+      if (data.affected === 0) {
+        setMutationError(data.message || t('inspector.errAddDeck'));
+        return;
+      }
       setStatus(data.message || t('inspector.addedToDeck'));
       showToast?.(data.message || t('inspector.addedToDeck'), 'success');
     } catch (err) {

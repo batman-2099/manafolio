@@ -4,7 +4,7 @@ import { ResponsiveContainer, Cell, Tooltip, BarChart, Bar, XAxis, YAxis } from 
 import { Search, Trophy, Compass, Library, ShieldAlert, Sparkles, X, MapPin, SlidersHorizontal } from 'lucide-react';
 import Logo from './Logo';
 import { marketPriceText, priceText, currencySymbol, getCurrency, SYMBOLS } from '../utils/formatPrice';
-import { getPrintings, matchesPrinting as matchesPrintingOption } from '../utils/cardOptions';
+import { PRINTINGS, matchesPrinting as matchesPrintingOption } from '../utils/cardOptions';
 import { finishLabel, getFoilOverlayClass, getPrintingBadgeLabel, getPrintingBadgeStyle } from '../utils/cardPrinting';
 import { useBackGuard } from '../utils/useBackGuard';
 import { COLLECTION_SORT_CRITERIA, sortCardsByOrder } from '../utils/cardSort';
@@ -336,7 +336,7 @@ function SharedCollection({ shareToken }) {
                 <label htmlFor="shared-printing">{t('card.printing')}</label>
                 <select id="shared-printing" className="select-control" value={printingFilter} onChange={(e) => setPrintingFilter(e.target.value)}>
                   <option value="">{t('collection.allPrintings')}</option>
-                  {getPrintings().map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                  {PRINTINGS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
               </div>
             </div>

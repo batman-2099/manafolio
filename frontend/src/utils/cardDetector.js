@@ -51,9 +51,9 @@ export function requestDetect(canvas, onResult) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const img = ctx.getImageData(0, 0, w, h);
   const bytes = img.data.buffer;
-  pending = true;
   seq += 1;
   wk.postMessage({ buf: bytes, w, h, seq }, [bytes]);
+  pending = true;
   return true;
 }
 

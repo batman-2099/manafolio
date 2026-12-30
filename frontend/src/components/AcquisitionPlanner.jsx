@@ -31,6 +31,7 @@ export default function AcquisitionPlanner({ decks, onClose }) {
         body: JSON.stringify({ deck_ids: selected, preference, ...(save ? { confirmed: true, revision: plan.revision } : {}) }),
       });
       const data = await response.json();
+      if (save && response.status === 409) setPlan(null);
       if (!response.ok) throw new Error(data.error || t('planner.error'));
       if (save) { setAdded(data.added); setConfirm(false); setPlan(null); }
       else setPlan(data);

@@ -4,7 +4,7 @@ const db = require('../db');
 const cardApi = require('../utils/cardApi');
 const { parseCardRow, recordPrice } = require('../utils/priceHelpers');
 const { deckCardSources, validateDeckSource, deckLocations, reserveDeckSources, deckMissingCards, checkedOutSources, freezeSources, planCardSources, moveContainerCopies, assertMoveCount, defaultCompartmentPlan } = require('../utils/collectionHelpers');
-const { validateDeckAddition } = require('../utils/deckRules');
+const { isCommanderFormat, MAX_DECK_QUANTITY, validDeckQuantity, validateDeckAddition } = require('../utils/deckRules');
 const { FORMATS } = require('../utils/aiDecks');
 const scryfallApi = require('../scryfallApi');
 const { parseManaboxText } = require('../utils/csvMappers');
@@ -237,7 +237,7 @@ router.post('/', async (req, res) => {
     if (typeof commander_card_id !== 'string' || !commander_card_id.trim()) {
       return res.status(400).json({ error: 'commander_card_id must be a non-empty string' });
     }
-    if (typeof format !== 'string' || !/commander|edh|brawl/i.test(format)) {
+    if (!isCommanderFormat(format)) {
       return res.status(400).json({ error: 'Only Commander / EDH or Brawl decks can designate a commander' });
     }
     if (decklist_text || precon_file) {
@@ -275,13 +275,20 @@ router.post('/', async (req, res) => {
     }
 
 
-    const additions = [];
+    const additions = new Map();
+    const addPrinting = (cardId, quantity) => {
+      const total = (additions.get(cardId) || 0) + quantity;
+      if (!validDeckQuantity(quantity) || !validDeckQuantity(total)) {
+        throw Object.assign(new Error('Invalid deck card quantity'), { status: 400 });
+      }
+      additions.set(cardId, total);
+    };
     // Optional decklist import. ManaBox identifies a printing by set and
     // collector number, so resolve those identifiers in batches instead of
     // guessing from a card name shared by many printings.
     if (preconPairs) {
       for (const { row, card } of preconPairs) {
-        additions.push({ cardId: card.id, quantity: row.quantity });
+        addPrinting(card.id, row.quantity);
       }
     } else if (decklist_text && typeof decklist_text === 'string') {
       const manaBoxItems = deckGame === 'mtg' ? parseManaboxText(decklist_text) : [];
@@ -303,7 +310,7 @@ router.post('/', async (req, res) => {
         }
         await scryfallApi.cacheCards(cards);
         for (const { row, card } of pairs) {
-          additions.push({ cardId: card.id, quantity: row.quantity });
+          addPrinting(card.id, row.quantity);
         }
       } else {
         const lines = decklist_text.split('\n');
@@ -312,11 +319,10 @@ router.post('/', async (req, res) => {
           if (!trimmed) continue;
           const match = trimmed.match(/^(\d+)x?\s+(.+)$/i);
           if (match) {
-            const qty = parseInt(match[1], 10);
             const cardName = match[2].trim();
             const card = await db.get(`SELECT id FROM card_cache WHERE LOWER(name) = LOWER(?) AND game = ? LIMIT 1`, [cardName, deckGame]);
             if (card) {
-              additions.push({ cardId: card.id, quantity: qty });
+              addPrinting(card.id, Number(match[1]));
             }
             else if (inventoryType === 'graveyard') {
               throw Object.assign(new Error(`${cardName} was not found in the card catalog`), { status: 400 });
@@ -337,15 +343,13 @@ router.post('/', async (req, res) => {
         await db.run(`INSERT INTO deck_cards (deck_id, card_id, quantity) VALUES (?, ?, 1)`, [deck.lastID, commander_card_id]);
         await db.run(`UPDATE decks SET commander_card_id = ? WHERE id = ? AND user_id = ?`, [commander_card_id, deck.lastID, req.user.id]);
       }
-      for (const { cardId, quantity } of additions) {
+      for (const [cardId, quantity] of additions) {
         if (inventoryType !== 'collection') {
-          const current = await db.get(`SELECT quantity FROM deck_cards WHERE deck_id = ? AND card_id = ?`, [deck.lastID, cardId]);
-          const check = await validateDeckAddition({ deckId: deck.lastID, userId: req.user.id, cardId, newQty: (current?.quantity || 0) + quantity, mode: 'draft' });
+          const check = await validateDeckAddition({ deckId: deck.lastID, userId: req.user.id, cardId, newQty: quantity, mode: 'draft' });
           if (!check.ok) throw Object.assign(new Error(check.error), { status: 400 });
         }
         await db.run(
-          `INSERT INTO deck_cards (deck_id, card_id, quantity) VALUES (?, ?, ?)
-           ON CONFLICT(deck_id, card_id) DO UPDATE SET quantity = quantity + EXCLUDED.quantity`,
+          `INSERT INTO deck_cards (deck_id, card_id, quantity) VALUES (?, ?, ?)`,
           [deck.lastID, cardId, quantity]
         );
       }
@@ -531,6 +535,9 @@ router.post('/from-container', async (req, res) => {
         GROUP BY c.card_id
       `, [location_id, req.user.id, location.inventory_type]);
       if (!cards.length) throw Object.assign(new Error('Container has no Magic cards'), { status: 400 });
+      if (cards.some(card => !validDeckQuantity(card.quantity))) {
+        throw Object.assign(new Error('Invalid deck card quantity'), { status: 400 });
+      }
       const deck = await db.run(`
         INSERT INTO decks (user_id, name, description, game, format, inventory_type, target_size)
         VALUES (?, ?, '', 'mtg', ?, ?, ?)
@@ -688,7 +695,7 @@ router.put('/:id', async (req, res) => {
              commander_card_id = CASE WHEN ? THEN NULL ELSE commander_card_id END
          WHERE id = ? AND user_id = ?`,
         [String(name).trim(), description, format, category, accent_color, targetSize, inventoryType, inventoryType,
-          format != null && !/commander|edh|brawl/i.test(format), id, req.user.id]
+          format != null && !isCommanderFormat(format), id, req.user.id]
       );
     });
     res.json({ message: 'Deck updated successfully' });
@@ -726,7 +733,7 @@ async function saveDeckEditor(req, res) {
   const cardIds = new Set();
   for (const card of cards) {
     if (!card || typeof card.card_id !== 'string' || !card.card_id.trim()
-        || !Number.isSafeInteger(card.quantity) || card.quantity < 1 || typeof card.pulled !== 'boolean') {
+        || !validDeckQuantity(card.quantity) || typeof card.pulled !== 'boolean') {
       return res.status(400).json({ error: 'Each card requires a card_id, positive integer quantity and boolean pulled flag' });
     }
     if (cardIds.has(card.card_id)) return res.status(400).json({ error: 'Duplicate card_id in deck draft' });
@@ -742,7 +749,7 @@ async function saveDeckEditor(req, res) {
     return res.status(400).json({ error: 'commander_card_id must be a non-empty string or null' });
   }
   if (commander_card_id !== null) {
-    if (!/commander|edh|brawl/i.test(format)) {
+    if (!isCommanderFormat(format)) {
       return res.status(400).json({ error: 'Only Commander / EDH or Brawl decks can designate a commander' });
     }
     if (!cardIds.has(commander_card_id)) {
@@ -902,7 +909,7 @@ router.put('/:id/commander', async (req, res) => {
   try {
     const deck = await db.get(`SELECT format FROM decks WHERE id = ? AND user_id = ? AND game = 'mtg'`, [id, req.user.id]);
     if (!deck) return res.status(404).json({ error: 'Deck not found or unauthorized' });
-    if (!/commander|edh|brawl/i.test(deck.format)) {
+    if (!isCommanderFormat(deck.format)) {
       return res.status(400).json({ error: 'Only Commander / EDH or Brawl decks can designate a commander' });
     }
     const result = await db.run(
@@ -932,6 +939,9 @@ router.post('/:id/duplicate', async (req, res) => {
     if (!deck) return res.status(404).json({ error: 'Deck not found or unauthorized' });
 
     const duplicateId = await db.withTransaction(async () => {
+      const invalid = await db.get(`SELECT 1 FROM deck_cards WHERE deck_id = ?
+        AND (typeof(quantity) != 'integer' OR quantity NOT BETWEEN 0 AND ?) LIMIT 1`, [id, MAX_DECK_QUANTITY]);
+      if (invalid) throw Object.assign(new Error('Invalid deck card quantity'), { status: 400 });
       const result = await db.run(
         `INSERT INTO decks (name, description, notes, game, format, category, accent_color, target_size, inventory_type, commander_card_id, sleeved, card_back_color, card_back_image, user_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -947,6 +957,7 @@ router.post('/:id/duplicate', async (req, res) => {
 
     res.status(201).json({ message: 'Deck duplicated successfully', id: duplicateId });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
     console.error(error);
     res.status(500).json({ error: 'Failed to duplicate deck' });
   }
@@ -972,6 +983,7 @@ router.delete('/:id', async (req, res) => {
 router.post('/:id/cards', async (req, res) => {
   const { id } = req.params;
   const { card_id, quantity = 1, source_entry_id } = req.body;
+  if (!validDeckQuantity(quantity, 0)) return res.status(400).json({ error: 'Invalid quantity' });
   if (source_entry_id != null && (!Number.isSafeInteger(source_entry_id) || source_entry_id === 0)) {
     return res.status(400).json({ error: 'source_entry_id must be a non-zero integer or null' });
   }
@@ -1010,7 +1022,7 @@ router.post('/:id/cards', async (req, res) => {
         if (currentDeck.checked_out && (current?.source_entry_id ?? null) !== source_entry_id) {
           throw Object.assign(new Error('Return this deck before changing its sources'), { status: 400 });
         }
-        await validateDeckSource(req.user.id, id, card_id, parseInt(quantity, 10), source_entry_id);
+        await validateDeckSource(req.user.id, id, card_id, quantity, source_entry_id);
         if (current) await db.run('UPDATE deck_cards SET source_entry_id = ? WHERE deck_id = ? AND card_id = ?', [source_entry_id, id, card_id]);
       }
       const check = await validateDeckAddition({ deckId: id, userId: req.user.id, cardId: card_id, newQty: quantity, sourceEntryId: source_entry_id });
@@ -1019,15 +1031,13 @@ router.post('/:id/cards', async (req, res) => {
         INSERT INTO deck_cards (deck_id, card_id, quantity, source_entry_id)
         VALUES (?, ?, ?, ?)
         ON CONFLICT(deck_id, card_id) DO UPDATE SET quantity = excluded.quantity
-      `, [id, card_id, parseInt(quantity, 10), source_entry_id ?? null]);
-      if (parseInt(quantity, 10) === 0) {
+      `, [id, card_id, quantity, source_entry_id ?? null]);
+      if (quantity === 0) {
         await db.run(`UPDATE decks SET commander_card_id = NULL WHERE id = ? AND commander_card_id = ?`, [id, card_id]);
       }
+      const cacheCard = await db.get(`SELECT price_trend FROM card_cache WHERE id = ?`, [card_id]);
+      await recordPrice(card_id, cacheCard.price_trend);
     });
-
-    // Record initial price history trend if card is added
-    const cacheCard = await db.get(`SELECT price_trend FROM card_cache WHERE id = ?`, [card_id]);
-    if (cacheCard) await recordPrice(card_id, cacheCard.price_trend);
 
     res.json({ message: 'Card added/updated in deck successfully' });
   } catch (error) {

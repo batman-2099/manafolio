@@ -3,7 +3,7 @@ import './CatalogueWorkbench.css';
 import { Search, Trash2, Edit2, LayoutGrid, List, SlidersHorizontal, X, MousePointerClick, Download, ChevronDown } from 'lucide-react';
 import { pairedCardName } from '../utils/tokenFaces';
 import { marketPriceText, priceText } from '../utils/formatPrice';
-import { CONDITIONS, getPrintings, GRADERS, matchesPrinting as matchesPrintingOption } from '../utils/cardOptions';
+import { CONDITIONS, PRINTINGS, GRADERS, matchesPrinting as matchesPrintingOption } from '../utils/cardOptions';
 import { finishLabel, getPrintingBadgeStyle, getFoilOverlayClass } from '../utils/cardPrinting';
 import { getCardRarityBorder, getRarityBadgeLabel, getRarityBadgeStyle } from '../utils/cardRarity';
 import { COLLECTION_SORT_CRITERIA, sortCardsByOrder } from '../utils/cardSort';
@@ -583,7 +583,7 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
                   allLabel={t('collection.allPrintings')}
                   value={printingFilter}
                   onChange={setPrintingFilter}
-                  options={[...getPrintings(), ...PRINTING_TREATMENTS.map(value => ({ value: `treatment:${value}`, label: t(`collection.treatment.${value}`) }))]}
+                  options={[...PRINTINGS, ...PRINTING_TREATMENTS.map(value => ({ value: `treatment:${value}`, label: t(`collection.treatment.${value}`) }))]}
                 />
               </Field>
 
@@ -837,7 +837,7 @@ function CollectionList({ statsTrigger, onUpdate, showToast, selectedCardFilter,
                   {CONDITIONS.map(c => <option key={c} value={c}>{c}</option>)}
                 </BulkField>
                 <BulkField label={t('card.printing')} count={selectedIds.size} onApply={value => runBulk('printing', value)}>
-                  {getPrintings().map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                  {PRINTINGS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </BulkField>
                 <div className="bulk-field">
                   <label>{t('bulk.moveToContainer')}

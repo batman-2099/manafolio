@@ -1,7 +1,12 @@
-// Runnable smoke test for deck copy rules. No framework — plain node + assert.
-// Run: `node test/deckrules.test.js`. Uses a fake db client so it never
-// touches a real database.
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'manafolio-deck-rules-'));
+process.env.DB_PATH = path.join(tmpDir, 'test.db');
+process.env.DEFAULT_ADMIN_PASSWORD = 'test-admin-password';
+const db = require('../src/db');
 const { isBasicLand, validateDeckAddition } = require('../src/utils/deckRules');
 
 function testClassification() {
@@ -12,41 +17,34 @@ function testClassification() {
   assert.strictEqual(isBasicLand({ name: 'Snow-Covered Forest', supertype: 'Land', subtypes: '[]' }, 'mtg'), true);
 }
 
-// Fake db: one owned card (3 copies of a creature), a deck already
-// holding 2 copies of that name under a different card_id.
-function makeFakeDb({ owned = 3, otherSameName = 2 } = {}) {
-  return {
-    async get(sql, params) {
-      if (/FROM card_cache WHERE id/.test(sql)) return { id: 'p1', name: 'Llanowar Elves', supertype: 'Creature', subtypes: '[]', game: 'mtg' };
-      if (/AS owned/.test(sql)) return { owned };
-      if (/FROM decks WHERE id/.test(sql)) return { game: 'mtg' };
-      if (/AS other/.test(sql)) return { other: otherSameName };
-      return null;
-    },
-  };
-}
-
-async function testValidation() {
-  const base = { deckId: 1, userId: 7, cardId: 'p1' };
-
-  // Owned cap: 3 owned, asking for 4 fails; 3 ok (2 already elsewhere + 3 = 5 > 4 → blocked by 4-cap instead).
-  assert.strictEqual((await validateDeckAddition({ ...base, newQty: 4, dbClient: makeFakeDb({ owned: 3 }) })).ok, false,
-    'cannot exceed owned copies');
-
-  // 4-cap by name: deck has 2 of this name already; adding 3 more (total 5) fails.
-  const capFail = await validateDeckAddition({ ...base, newQty: 3, dbClient: makeFakeDb({ owned: 10, otherSameName: 2 }) });
-  assert.strictEqual(capFail.ok, false, 'total copies by name capped at 4');
-  assert.ok(/more than 4/.test(capFail.error), 'reports the 4-copy rule');
-
-  // Within both limits: 2 already + 2 = 4, owned 10 → ok.
-  assert.strictEqual((await validateDeckAddition({ ...base, newQty: 2, dbClient: makeFakeDb({ owned: 10, otherSameName: 2 }) })).ok, true,
-    'exactly 4 total is allowed');
-}
-
 async function main() {
-  testClassification();
-  await testValidation();
-  console.log('deckrules.test.js passed');
+  try {
+    testClassification();
+    await db.initDb();
+    await db.run(`INSERT INTO card_cache (id, name, game, supertype) VALUES
+      ('p1', 'Llanowar Elves', 'mtg', 'Creature'), ('p2', 'Llanowar Elves', 'mtg', 'Creature'),
+      ('land', 'Forest', 'mtg', 'Land')`);
+    await db.run(`INSERT INTO collection (card_id, user_id, quantity, list_type)
+      VALUES ('p1', 1, 3, 'collection'), ('p1', 1, 1, 'arena')`);
+    const deckId = (await db.run("INSERT INTO decks (name, user_id) VALUES ('Rules', 1)")).lastID;
+    const base = { deckId, userId: 1, cardId: 'p1' };
+    assert.strictEqual((await validateDeckAddition({ ...base, newQty: 3 })).ok, true);
+    assert.match((await validateDeckAddition({ ...base, newQty: 4 })).error, /only own 3/);
+
+    await db.run("INSERT INTO deck_cards (deck_id, card_id, quantity) VALUES (?, 'p2', 2)", [deckId]);
+    assert.match((await validateDeckAddition({ ...base, newQty: 3 })).error, /more than 4/);
+    assert.strictEqual((await validateDeckAddition({ ...base, newQty: 2 })).ok, true);
+
+    const land = { ...base, cardId: 'land', mode: 'draft' };
+    assert.strictEqual((await validateDeckAddition({ ...land, newQty: 2147483647 })).ok, true);
+    for (const newQty of [0.5, '1x', 2147483648, 1e21]) {
+      assert.strictEqual((await validateDeckAddition({ ...land, newQty })).ok, false, String(newQty));
+    }
+    console.log('deckrules.test.js passed');
+  } finally {
+    await new Promise(resolve => db.dbConnection.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
-main().catch(err => { console.error(err); process.exit(1); });
+main().catch(err => { console.error(err); process.exitCode = 1; });

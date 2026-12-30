@@ -38,6 +38,10 @@ export async function runUiScannerRegressions() {
   let cameraCalls = 0;
   let stopped = 0;
   let detectorHasCard = false;
+  const heldCard = { detected: true, quad: [{ x: 0.05, y: 0.05 }, { x: 0.95, y: 0.05 }, { x: 0.95, y: 0.95 }, { x: 0.05, y: 0.95 }], pick: { fill: 0.81 } };
+  const empty = { detected: false };
+  let controlDetector = false;
+  let detectorReply;
   let scanRequests = 0;
   let detectorRequests = 0;
   let videoDraws = 0;
@@ -63,6 +67,12 @@ export async function runUiScannerRegressions() {
       dialogs: [...host.querySelectorAll('dialog')].map(element => element.textContent),
       text: host.textContent,
     })}`);
+  };
+  const detect = async (...results) => {
+    for (const result of results) {
+      await until(() => detectorReply, 'detector must request another frame');
+      await act(async () => { detectorReply(result); detectorReply = null; });
+    }
   };
   const closeGuard = async effect => {
     const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
@@ -143,7 +153,12 @@ export async function runUiScannerRegressions() {
       }
     } });
     patch(window, 'Worker', { value: class {
-      postMessage() { detectorRequests++; queueMicrotask(() => { if (!this.stopped) this.onmessage?.({ data: detectorHasCard ? { detected: true, quad: [{ x: 0.05, y: 0.05 }, { x: 0.95, y: 0.05 }, { x: 0.95, y: 0.95 }, { x: 0.05, y: 0.95 }], pick: { fill: 0.81 } } : { detected: false } }); }); }
+      postMessage() {
+        detectorRequests++;
+        const reply = data => { if (!this.stopped) this.onmessage({ data }); };
+        if (controlDetector) detectorReply = reply;
+        else queueMicrotask(() => reply(detectorHasCard ? heldCard : empty));
+      }
       terminate() { this.stopped = true; }
     } });
     patch(window, 'fetch', { value: async (url, options = {}) => {
@@ -362,7 +377,22 @@ export async function runUiScannerRegressions() {
     await dismiss(prompt());
     await settle(3200);
     assert(!prompt() && !duplicate() && !countdown() && saved.length === beforeAutoToken, 'cancelled token lingering in view never enters a repeat-prompt loop');
-    await present(countdown);
+    controlDetector = true;
+    const failure = { detected: false, error: 'inference failed' };
+    const contour = { ...heldCard, engine: 'contour', degraded: 'model unavailable' };
+    await detect(empty, empty, failure, failure, failure, empty, heldCard, heldCard, heldCard, heldCard);
+    assert(scanRequests === pausedRequests && host.textContent.includes(en['scan.autoLiftCard']), 'errors interrupt the empty streak and never rearm a held card');
+    await detect(empty, empty, empty);
+    assert(host.textContent.includes(en['scan.autoNoCard']), 'three genuine empty frames rearm capture');
+    await detect(contour, contour, contour, failure);
+    assert(host.textContent.includes(en['scan.autoNoCard']), 'an error invalidates the current reading');
+    await detect(contour, contour, contour);
+    assert(scanRequests === pausedRequests && host.textContent.includes(en['scan.autoHoldStill']), 'recovery requires fresh steady frames');
+    await detect(contour);
+    controlDetector = false;
+    detectorHasCard = false;
+    await until(countdown, 'a steady contour detection after lifting the card can capture again');
+    assert(scanRequests === pausedRequests + 2, 'the newly presented card receives exactly one two-frame scan');
     await click(button('Queue now'), countdown());
     await click(button(en['token.continueWithout'], prompt()), prompt());
     assert(saved.length === beforeAutoToken + 1 && saved.at(-1).reverse_card_id === null, 'a newly presented cancelled token can explicitly queue without a reverse');
@@ -373,9 +403,19 @@ export async function runUiScannerRegressions() {
     queuedDrafts = [
       { ...token, draft_id: 101, card_id: token.id, quantity: 4, location_id: 9, condition: 'Near Mint', printing: 'Normal', purchase_price: 0 },
       { ...reverse, draft_id: 102, card_id: reverse.id, quantity: 2, location_id: null, condition: 'Near Mint', printing: 'Normal', purchase_price: 0 },
-      { ...token, draft_id: 103, card_id: token.id, reverse_card_id: reverse.id, quantity: 1, condition: 'Near Mint', printing: 'Normal', purchase_price: 0 },
+      { ...token, draft_id: 103, card_id: token.id, reverse_card_id: reverse.id, quantity: 1, condition: 'Near Mint', printing: 'Holofoil', foil_treatment: 'traditional', purchase_price: 0 },
     ];
     await act(async () => root.render(<CameraScanner showToast={() => {}} onAddSuccess={() => {}} />));
+    await click(button(en['common.edit'], host.querySelectorAll('.scan-review-card')[2]));
+    const draftPrinting = drawer().querySelector('select[id$="-printing"]');
+    assert(draftPrinting.value === 'Holofoil' && !draftPrinting.querySelector('[value="foil:traditional"]'), 'historical draft foil displays as generic Foil without offering Traditional Foil');
+    await change(quantity(), '2');
+    await submit();
+    assert(!('printing' in patched.at(-1)) && !('foil_treatment' in patched.at(-1)) && queuedDrafts[2].quantity === 2 && queuedDrafts[2].foil_treatment === 'traditional', 'editing draft quantity preserves historical foil');
+    await click(button(en['common.edit'], host.querySelectorAll('.scan-review-card')[2]));
+    await change(drawer().querySelector('select[id$="-printing"]'), 'foil:etched');
+    await submit();
+    assert(queuedDrafts[2].printing === 'Holofoil' && queuedDrafts[2].foil_treatment === 'etched', 'an intentional draft printing change replaces historical foil');
     const beforeOldCommit = committed.length;
     const beforeOldPatch = patched.length;
     await click(button(en['search.addToCollection']));

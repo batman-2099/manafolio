@@ -17,6 +17,7 @@ const originalAdapter = axios.defaults.adapter;
 const httpAdapter = axios.getAdapter(originalAdapter);
 const cardId = 'mtg-00000000-0000-4000-8000-000000000001';
 const calls = [];
+const checks = [];
 let vision = true;
 let result = { explanation: 'Pay {R}.\nDeal 3 damage to any target. AI may be wrong.' };
 let providerError = false;
@@ -69,6 +70,7 @@ async function main() {
       const gemini = url.hostname === 'generativelanguage.googleapis.com';
       const key = gemini ? config.headers.get('x-goog-api-key') : config.headers.get('Authorization').replace('Bearer ', '');
       let response;
+      if (config.method === 'get') checks.push([url.pathname.split('/').at(-1), key]);
       if (url.pathname.endsWith('/key')) response = { data: { is_management_key: false } };
       else if (config.method === 'get') response = gemini
         ? { models: [{ name: 'models/gemini-fixture', displayName: 'Gemini fixture', supportedGenerationMethods: ['generateContent'] }] }
@@ -84,7 +86,10 @@ async function main() {
     };
     const provider = express();
     provider.use(express.json({ limit: '4mb' }));
-    provider.get('/api/tags', (_req, res) => res.json({ models: [{ model: 'fixture-vision', name: 'Fixture vision' }] }));
+    provider.get('/api/tags', (_req, res) => {
+      checks.push(['tags']);
+      res.json({ models: [{ model: 'fixture-vision', name: 'Fixture vision' }] });
+    });
     provider.post('/api/show', (_req, res) => res.json({ capabilities: vision ? ['completion', 'vision'] : ['completion'] }));
     provider.post('/api/chat', (req, res) => {
       calls.push({ provider: 'ollama', body: req.body });
@@ -115,7 +120,11 @@ async function main() {
     }
     for (const provider of ['gemini', 'openrouter', 'ollama']) {
       await select(provider);
+      checks.length = 0;
       assert.deepStrictEqual(await api(), { status: 200, body: result });
+      assert.deepStrictEqual(checks, provider === 'ollama' ? [['tags']]
+        : provider === 'gemini' ? [['models', 'gemini-secret-1']]
+          : [['key', 'openrouter-secret-1'], ['models', 'openrouter-secret-1']]);
       const call = calls.at(-1);
       let prompt;
       let bytes;
@@ -144,6 +153,18 @@ async function main() {
       assert.strictEqual(decoded.info.width, 20);
       assert.ok(decoded.data[0] > 240 && decoded.data[1] < 10, 'actual red card image bytes, not a URL or placeholder');
     }
+    await select('gemini', 2);
+    const resolveCards = bulk.resolveRows;
+    bulk.resolveRows = async rows => {
+      await db.run("UPDATE users SET ai_gemini_api_key = 'rotated' WHERE id = 2");
+      return resolveCards(rows);
+    };
+    checks.length = 0;
+    assert.strictEqual((await api(undefined, 'session-two')).status, 200);
+    assert.deepStrictEqual(checks, [['models', 'gemini-secret-2'], ['models', 'rotated']],
+      'discovery precedes artwork preparation and is never reused across credentials');
+    assert.strictEqual(calls.at(-1).key, 'rotated');
+    bulk.resolveRows = resolveCards;
     await select('openrouter', 2);
     assert.strictEqual((await api(undefined, 'session-two')).status, 200);
     assert.strictEqual(calls.at(-1).key, 'openrouter-secret-2');

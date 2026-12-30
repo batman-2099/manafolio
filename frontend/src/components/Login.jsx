@@ -84,7 +84,7 @@ function Login({ onLoginSuccess, pendingContainer }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (configStatus !== 'ready') return;
+    if (loading || configStatus !== 'ready') return;
     setError('');
     // Browser password managers parse the form when the submit lands, and they
     // need to find an <input type="password"> to offer to save anything. Someone
@@ -129,7 +129,7 @@ function Login({ onLoginSuccess, pendingContainer }) {
         throw new Error(data?.error || t('login.errFailed'));
       }
 
-      onLoginSuccess(data.token, data.user);
+      await onLoginSuccess(data.token, data.user);
     } catch (err) {
       console.error(err);
       setError(err.message);

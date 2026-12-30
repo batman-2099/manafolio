@@ -37,10 +37,14 @@ async function run() {
       : { name: 'Multiverse Reforged', mainBoard: [{ name: 'Plains', count: 100, setCode: 'tst', number: '1' }], tokens: deckTokens } } });
     scryfall.client.post = async (url, body) => {
       assert.strictEqual(url, '/cards/collection');
-      return { data: { data: rawCards.filter(card => card.id !== omitted && body.identifiers.some(id => id.id === card.id
-        || (id.set === card.set && id.collector_number === card.collector_number))).map(card => ({
-          ...card, finishes: ['nonfoil', 'foil'], promo_types: []
-        })), not_found: [] } };
+      const data = [], not_found = [];
+      for (const id of body.identifiers) {
+        const card = rawCards.find(card => id.id === card.id
+          || (id.set === card.set && id.collector_number === card.collector_number));
+        if (!card || card.id === omitted) not_found.push(id);
+        else data.push({ ...card, finishes: ['nonfoil', 'foil'], promo_types: [] });
+      }
+      return { data: { data, not_found } };
     };
     db.withTransaction = async fn => originalTransaction(async () => {
       inTransaction = true;

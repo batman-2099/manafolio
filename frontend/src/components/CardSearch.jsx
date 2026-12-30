@@ -10,7 +10,7 @@ import CardImageZoom from './CardImageZoom';
 import Modal from './Modal';
 import { getCardDisplayName } from '../utils/langHelper';
 import { useMultiSelect } from '../utils/useMultiSelect';
-import { CONDITIONS, getPrintings, decodePrinting, encodePrinting } from '../utils/cardOptions';
+import { CONDITIONS, PRINTINGS, decodePrinting, encodePrinting } from '../utils/cardOptions';
 import { langName, isEnglish, displayName, translatedName, setReference, setCode, getLanguagesForGame } from '../utils/languages';
 import { gameLabel } from '../utils/games';
 import CardImage from './CardImage';
@@ -1153,7 +1153,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
             <div className="form-group" style={{ margin: 0 }}>
               <label className="control-label" htmlFor="rapid-printing">{t('card.printing')}</label>
             <select id="rapid-printing" className="select-control" style={{ width: '10rem', maxWidth: '100%' }} value={printing} onChange={(e) => setPrinting(e.target.value)}>
-              {getPrintings().map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+              {PRINTINGS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
             </div>
             <div className="form-group" style={{ margin: 0 }}>
@@ -1201,7 +1201,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
                   <label>{t('card.printing')}
                     <select className="select-control" style={{ width: '100%', minWidth: 0 }} data-rapid-printing value={encodePrinting(entry.printing, entry.foil_treatment)}
                       disabled={entry.busy} onChange={event => updateRapidPrinting(entry, event.target.value)}>
-                      {getPrintings().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                      {PRINTINGS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                   </label>
                   <button
@@ -1313,7 +1313,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
           <div className="form-group" style={{ margin: 0 }}>
             <label className="control-label" htmlFor="search-bulk-printing">{t('card.printing')}</label>
           <select id="search-bulk-printing" className="select-control" value={printing} onChange={(e) => setPrinting(e.target.value)}>
-            {getPrintings().map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+            {PRINTINGS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
           </div>
           <div className="form-group" style={{ margin: 0 }}>
@@ -1493,7 +1493,7 @@ function CardSearch({ onAddSuccess, showToast, navigationGuardRef }) {
                 </div>
               </button>
               <div style={{ minWidth: 0, flex: 1, overflow: 'hidden' }}>
-                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('search.tcgMarketPrice', { printing: getPrintings().find(option => option.value === printing)?.label ?? printing })}</div>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t('search.tcgMarketPrice', { printing: PRINTINGS.find(option => option.value === printing)?.label ?? printing })}</div>
                 <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--accent-yellow)' }}>{marketPriceText(resolveCardPrice(selectedCard, printing), selectedCard.price_currency, t)}</div>
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{t('search.rarityLabel')} <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{selectedCard.rarity}</span></div>
               </div>

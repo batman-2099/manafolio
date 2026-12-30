@@ -644,7 +644,6 @@ async function addCardToCollection(user, body, preparedCard = null, inTransactio
     grade = null,
     cert_number = null
   } = body;
-  const req = { user, body };
   const requestedQuantity = collectionQuantity(quantity);
   assertAddRowLimit([body]);
 
@@ -693,44 +692,38 @@ async function addCardToCollection(user, body, preparedCard = null, inTransactio
     }
   }
 
-  {
-    let card = preparedCard || await db.get(`SELECT * FROM card_cache WHERE id = ?`, [card_id]);
-    if (!card) {
-      if (!card_id.startsWith('mtg-')) throw new AddCardError(400, 'Unsupported card ID');
-      card = await cardApi.getCardById(card_id, { game });
-      if (!card) throw new AddCardError(404, `Card ID ${card_id} not found.`);
-    }
-    if (card.game !== 'mtg') throw new AddCardError(400, 'Only Magic: The Gathering cards are supported.');
+  let card = preparedCard || await db.get(`SELECT * FROM card_cache WHERE id = ?`, [card_id]);
+  if (!card) {
+    if (!card_id.startsWith('mtg-')) throw new AddCardError(400, 'Unsupported card ID');
+    card = await cardApi.getCardById(card_id, { game });
+    if (!card) throw new AddCardError(404, `Card ID ${card_id} not found.`);
+  }
+  if (card.game !== 'mtg') throw new AddCardError(400, 'Only Magic: The Gathering cards are supported.');
 
-    let cardId = card_id;
-    const localized = preparedCard ? null : await cardApi.printingInLanguage(card, language);
-    if (localized) {
-      card = localized;
-      cardId = localized.id;
-    }
-    const effectiveGame = 'mtg';
-    const foilTreatment = resolveFoilTreatment(printing, body.foil_treatment);
-    const reverseCardId = await validateReverseCard(card, body.reverse_card_id, list_type);
-    const insert = async () => {
+  const localized = preparedCard ? null : await cardApi.printingInLanguage(card, language);
+  const cardId = localized ? localized.id : card_id;
+  if (localized) card = localized;
+  const foilTreatment = resolveFoilTreatment(printing, body.foil_treatment);
+  const reverseCardId = await validateReverseCard(card, body.reverse_card_id, list_type);
 
+  // A certification number identifies one slab. Graded copies never share a row.
+  const count = certValue ? 1 : requestedQuantity;
+  const stack = stackable && !isGraded;
+  const rowCount = stack ? 1 : count;
+  const rowQuantity = stack ? count : 1;
+  const insert = async () => {
     if (location_id) {
-      const loc = await db.get(`SELECT id FROM locations WHERE id = ? AND user_id = ?`, [location_id, req.user.id]);
+      const loc = await db.get(`SELECT id FROM locations WHERE id = ? AND user_id = ?`, [location_id, user.id]);
       if (!loc) {
         throw new AddCardError(400, 'Invalid location ID');
       }
     }
 
-    // A cert number names ONE physical slab, so a quantity above 1 is not a
-    // request for more of them — it is a mistake that the per-user unique index on
-    // (grader, cert_number) would reject on the second insert anyway, after the
-    // first had already been written. Collapse it here so the request succeeds with
-    // the row the user actually meant.
-    const count = certValue ? 1 : requestedQuantity;
     const resolved = await resolveCompartmentAndPosition({
       locationId: location_id,
       listType: list_type,
       quantity: count,
-      userId: req.user.id,
+      userId: user.id,
       cardId,
       reverseCardId,
       printing,
@@ -740,13 +733,9 @@ async function addCardToCollection(user, body, preparedCard = null, inTransactio
 
     const targetLocationId = resolved.compartment_id ? (resolved.location_id ?? location_id) : null;
 
-    let lastInsertedId = null;
-    // Stacking is quantity-on-one-row, which is meaningful only for interchangeable
-    // copies. Two slabs are never interchangeable: they have different certs, and
-    // usually different grades.
-    const stack = stackable && !isGraded;
-
-    if (stack) {
+    let lastInsertedId;
+    for (let i = 0; i < rowCount; i++) {
+      const position = resolved.position + i * 0.001;
       const result = await db.run(`
         INSERT INTO collection (
           card_id, user_id, quantity, condition, printing, language, purchase_price,
@@ -754,30 +743,15 @@ async function addCardToCollection(user, body, preparedCard = null, inTransactio
           grader, grade, cert_number, reverse_card_id, foil_treatment
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
-        cardId, req.user.id, count, condition, printing, language, purchase_price || 0,
-        targetLocationId, resolved.compartment_id, resolved.position, is_trade ? 1 : 0, list_type, effectiveGame,
+        cardId, user.id, rowQuantity, condition, printing, language, purchase_price || 0,
+        targetLocationId, resolved.compartment_id, position, is_trade ? 1 : 0, list_type, game,
         grader, gradeValue, certValue, reverseCardId, foilTreatment
       ]);
       lastInsertedId = result.lastID;
-    } else {
-      for (let i = 0; i < count; i++) {
-        const result = await db.run(`
-          INSERT INTO collection (
-            card_id, user_id, quantity, condition, printing, language, purchase_price,
-            location_id, compartment_id, position, is_trade, list_type, game,
-            grader, grade, cert_number, reverse_card_id, foil_treatment
-          ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
-          cardId, req.user.id, condition, printing, language, purchase_price || 0,
-          targetLocationId, resolved.compartment_id, resolved.position + (i * 0.001), is_trade ? 1 : 0, list_type, effectiveGame,
-          grader, gradeValue, certValue, reverseCardId, foilTreatment
-        ]);
-        lastInsertedId = result.lastID;
-      }
     }
 
     if (resolved.compartment_id && targetLocationId) {
-      const loc = await db.get(`SELECT sort_order, foil_sorting FROM locations WHERE id = ? AND user_id = ?`, [targetLocationId, req.user.id]);
+      const loc = await db.get(`SELECT sort_order, foil_sorting FROM locations WHERE id = ? AND user_id = ?`, [targetLocationId, user.id]);
       if (loc) {
         await rebalanceCompartmentByScheme(db, resolved.compartment_id, loc.sort_order, loc.foil_sorting);
       }
@@ -789,13 +763,12 @@ async function addCardToCollection(user, body, preparedCard = null, inTransactio
       message: 'Card added to collection',
       id: lastInsertedId,
       placement: resolved.compartment_id
-        ? await describePlacement(db, lastInsertedId, req.user.id)
+        ? await describePlacement(db, lastInsertedId, user.id)
         : null,
       rule_rejected: !!resolved.rejected
     };
-    };
-    return inTransaction ? insert() : db.withTransaction(insert);
-  }
+  };
+  return inTransaction ? insert() : db.withTransaction(insert);
 }
 
 const SCAN_DRAFT_SELECT = `
@@ -1650,16 +1623,33 @@ router.post('/collection/:id/place', async (req, res) => {
   }
 });
 
+function positiveId(value) {
+  const id = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function deleteCollectionEntries(userId, ids) {
+  return db.withTransaction(async () => {
+    const allocated = await checkedOutAllocation(userId);
+    if (ids.some(id => allocated.get(id) > 0)) {
+      throw new AddCardError(409, 'Check in the deck before deleting its checked-out cards.');
+    }
+    return db.run(`DELETE FROM collection WHERE id IN (${ids.map(() => '?').join(',')}) AND user_id = ?`, [...ids, userId]);
+  });
+}
+
 // 5. Delete Card from Collection
 router.delete('/collection/:id', async (req, res) => {
-  const { id } = req.params;
+  const id = positiveId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid collection entry ID' });
   try {
-    const result = await db.run(`DELETE FROM collection WHERE id = ? AND user_id = ?`, [id, req.user.id]);
+    const result = await deleteCollectionEntries(req.user.id, [id]);
     if (result.changes === 0) {
       return res.status(404).json({ error: 'Collection entry not found' });
     }
     res.json({ message: 'Card removed from collection' });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
     console.error(error);
     res.status(500).json({ error: 'Failed to remove card' });
   }
@@ -1675,49 +1665,62 @@ router.post('/collection/bulk', async (req, res) => {
   if (!BULK_ACTIONS.includes(action)) {
     return res.status(400).json({ error: 'Invalid action' });
   }
-  const ids = entry_ids.map(n => parseInt(n, 10)).filter(Number.isInteger);
-  if (ids.length === 0) return res.status(400).json({ error: 'No valid entry_ids' });
-  const placeholders = ids.map(() => '?').join(',');
+  const selected = new Set();
+  for (const value of entry_ids) {
+    const id = positiveId(value);
+    if (!id) return res.status(400).json({ error: 'Invalid entry_ids' });
+    selected.add(id);
+  }
+  const ids = [...selected];
 
   try {
+    if (action === 'delete') {
+      const result = await deleteCollectionEntries(req.user.id, ids);
+      return res.json({ message: `Deleted ${result.changes} card(s)`, affected: result.changes });
+    }
+
+    const placeholders = ids.map(() => '?').join(',');
     if (action === 'add_to_deck') {
-      const deckId = parseInt(value, 10);
+      const deckId = positiveId(value);
       if (!deckId) return res.status(400).json({ error: 'Invalid deck_id' });
-      const deck = await db.get(`SELECT id, inventory_type FROM decks WHERE id = ? AND user_id = ?`, [deckId, req.user.id]);
-      if (!deck) return res.status(404).json({ error: 'Deck not found' });
+      const result = await db.withTransaction(async () => {
+        const deck = await db.get(`SELECT inventory_type FROM decks WHERE id = ? AND user_id = ?`, [deckId, req.user.id]);
+        if (!deck) throw new AddCardError(404, 'Deck not found');
 
-      const rows = await db.all(
-        `SELECT card_id, SUM(quantity) as total_qty FROM collection WHERE id IN (${placeholders}) AND user_id = ? AND COALESCE(list_type, 'collection') = ? GROUP BY card_id`,
-        [...ids, req.user.id, deck.inventory_type ?? 'collection']
-      );
+        const rows = await db.all(
+          `SELECT c.card_id, SUM(c.quantity) AS total_qty, json_group_array(c.id) AS entry_ids, dc.quantity AS existing_qty
+           FROM collection c LEFT JOIN deck_cards dc ON dc.deck_id = ? AND dc.card_id = c.card_id
+           WHERE c.id IN (${placeholders}) AND c.user_id = ? AND COALESCE(c.list_type, 'collection') = ?
+           GROUP BY c.card_id ORDER BY c.card_id`,
+          [deckId, ...ids, req.user.id, deck.inventory_type ?? 'collection']
+        );
 
-      let added = 0;
-      const rejected = [];
-      for (const row of rows) {
-        const check = await db.withTransaction(async () => {
-          const existing = await db.get(`SELECT quantity FROM deck_cards WHERE deck_id = ? AND card_id = ?`, [deckId, row.card_id]);
-          const newQty = (existing?.quantity || 0) + row.total_qty;
+        let added = 0;
+        let rejected = 0;
+        let firstError;
+        for (const row of rows) {
+          const newQty = (row.existing_qty ?? 0) + row.total_qty;
           const validation = await validateDeckAddition({ deckId, userId: req.user.id, cardId: row.card_id, newQty });
-          if (!validation.ok) return validation;
+          if (!validation.ok) {
+            rejected++;
+            firstError ??= validation.error;
+            continue;
+          }
           await db.run(
             `INSERT INTO deck_cards (deck_id, card_id, quantity) VALUES (?, ?, ?)
              ON CONFLICT(deck_id, card_id) DO UPDATE SET quantity = excluded.quantity`,
             [deckId, row.card_id, newQty]
           );
-          return validation;
-        });
-        if (!check.ok) { rejected.push(check.error); continue; }
-        added += row.total_qty;
-      }
-      const msg = rejected.length
-        ? (added ? `Added ${added} card(s). ${rejected[0]}` : rejected[0])
-        : `Added ${added} card(s) to deck`;
-      return res.json({ message: msg, affected: added, rejected: rejected.length });
-    }
-
-    if (action === 'delete') {
-      const result = await db.run(`DELETE FROM collection WHERE id IN (${placeholders}) AND user_id = ?`, [...ids, req.user.id]);
-      return res.json({ message: `Deleted ${result.changes} card(s)`, affected: result.changes });
+          added += row.total_qty;
+          // Keep missing and wrong-inventory IDs selected alongside rejected printings.
+          for (const id of JSON.parse(row.entry_ids)) selected.delete(id);
+        }
+        const message = selected.size
+          ? `Added ${added} card(s). Skipped ${selected.size} ${selected.size === 1 ? 'entry' : 'entries'}. ${firstError || 'Selected entries were not found in this deck’s inventory.'}`
+          : `Added ${added} card(s) to deck`;
+        return { message, affected: added, rejected, rejected_ids: [...selected] };
+      });
+      return res.json(result);
     }
 
     if (action === 'trade' || action === 'untrade') {

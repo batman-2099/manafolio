@@ -12,6 +12,7 @@ const db = require('../src/db');
 const api = require('../src/scryfallApi');
 const { cacheSetCards } = require('../src/cardSets');
 const originalGet = api.client.get;
+const originalPost = api.client.post;
 const raw = {
   id: '11111111-1111-4111-8111-111111111111', name: 'Sample', set: 'tst',
   collector_number: '1', lang: 'en', finishes: ['nonfoil'], games: ['paper'],
@@ -70,6 +71,39 @@ async function main() {
         }
       }
     }
+    const row = { name: raw.name, set_id: raw.set };
+    const missing = Object.assign(new Error('No matching cards'), {
+      response: { status: 404, data: { object: 'error', code: 'not_found' } },
+    });
+    api.client.get = async () => { throw missing; };
+    assert.deepStrictEqual((await api.bulkFetchByIdentifier([row])).unmatchedRows, [row]);
+    for (const error of [missing, Object.assign(new Error('Missing endpoint'), { response: { status: 404 } })]) {
+      api.client.get = async url => {
+        if (url.includes('page=2')) throw error;
+        return { data: { data: [raw], has_more: true, next_page: 'https://api.scryfall.com/cards/search?page=2' } };
+      };
+      await assert.rejects(api.bulkFetchByIdentifier([row]), caught => caught === error,
+        'a later 404 must not return a partially resolved import');
+    }
+    api.client.get = async () => { throw Object.assign(new Error('Missing endpoint'), { response: { status: 404 } }); };
+    await assert.rejects(api.bulkFetchByIdentifier([row]), /Missing endpoint/);
+
+    await api.cacheCards([api.normalizeCard(raw)]);
+    await db.run('INSERT INTO collection (card_id, user_id, quantity) VALUES (?, 1, 1)', [`mtg-${raw.id}`]);
+    const { shouldSweepPrices } = require('../src/utils/priceHelpers');
+    for (const data of [null, {}, { not_found: [] }, { data: [raw] }, { data: 'bad', not_found: [] },
+      { data: [raw], not_found: {} }, { data: [], not_found: [] }, { data: [{}], not_found: [] },
+      { data: [raw], not_found: [], has_more: true }]) {
+      api.client.post = async () => ({ data });
+      await assert.rejects(api.bulkFetchByIdentifier([{ id: raw.id }]), /Incomplete Scryfall collection/);
+    }
+    api.client.post = async () => ({ data: { not_found: [] } });
+    await api.updateCollectionPrices(true);
+    assert.strictEqual(await shouldSweepPrices('mtg'), true, 'malformed success leaves the sweep due');
+    api.client.post = async () => ({ data: { data: [], not_found: [{ id: raw.id }] } });
+    await api.updateCollectionPrices();
+    assert.strictEqual(await shouldSweepPrices('mtg'), false, 'an explicit miss completes the sweep');
+
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const localUrl = `http://127.0.0.1:${server.address().port}/start`;
     api.client.get = (url, config) => url === 'https://api.scryfall.com/sets'
@@ -81,6 +115,7 @@ async function main() {
     console.log('scryfallpaginationguard.test.js: loops, origins, paths, missing links and redirects passed');
   } finally {
     api.client.get = originalGet;
+    api.client.post = originalPost;
     await new Promise(resolve => server.close(resolve));
     await new Promise(resolve => db.dbConnection.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });

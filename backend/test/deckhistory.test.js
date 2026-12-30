@@ -82,6 +82,7 @@ const db = require('../src/db');
     assert.strictEqual(preferred.source_entry_id, -source);
     const changedHistory = (await request('GET', `/decks/${changedDeck.id}/revisions`, undefined, 2)).body.revisions;
     assert.strictEqual(changedHistory.find(row => row.kind === 'baseline').snapshot.cards.find(card => card.card_id === 'old').source_entry_id, -source);
+    changed.decks[0].checked_out = 1;
     changed.deck_card_allocations = [{ deck_id: id, card_id: 'old', entry_id: source, quantity: 1 }];
     assert.strictEqual((await request('POST', '/import/backup', changed, 2)).status, 400, 'live reservations must still match');
     assert.deepStrictEqual(await db.get('SELECT id FROM decks WHERE user_id = 2'), changedDeck);
@@ -116,6 +117,10 @@ const db = require('../src/db');
       assert.strictEqual((await request('GET', `/decks/${created.body.id}`)).body.target_size, target_size);
       assert.strictEqual((await request('DELETE', `/decks/${created.body.id}`)).status, 200);
     }
+    for (const decklist_text of ['0 Forest', '2147483648 Forest', '2147483647 Forest\n1 Forest']) {
+      assert.strictEqual((await request('POST', '/decks', { name: 'Invalid count', decklist_text })).status, 400);
+    }
+    assert.strictEqual(await db.get("SELECT id FROM decks WHERE name = 'Invalid count'"), undefined);
     const location = (await db.run("INSERT INTO locations (name, type, game, user_id) VALUES ('Large container', 'Box', 'mtg', 1)")).lastID;
     await db.run("INSERT INTO collection (card_id, quantity, game, user_id, location_id) VALUES ('land', 301, 'mtg', 1, ?)", [location]);
     const large = await request('POST', '/decks/from-container', { location_id: location, name: 'Large container deck' });
@@ -127,12 +132,30 @@ const db = require('../src/db');
       ...draft, name: largeDeck.name, format: 'Casual', target_size: 300, commander_card_id: null,
       cards: [{ card_id: 'land', quantity: 301, pulled: false }]
     })).status, 200);
+    const saveLand = quantity => request('PUT', `/decks/${large.body.id}/editor`, {
+      ...draft, name: largeDeck.name, commander_card_id: null, cards: [{ card_id: 'land', quantity, pulled: false }]
+    });
+    assert.strictEqual((await saveLand(2147483647)).status, 200);
+    assert.strictEqual((await saveLand(2147483648)).status, 400);
+    const legacy = (await db.run("INSERT INTO decks (name, user_id) VALUES ('Over limit', 1)")).lastID;
+    await db.run("INSERT INTO deck_cards (deck_id, card_id, quantity) VALUES (?, 'land', 2147483648)", [legacy]);
+    assert.strictEqual((await request('POST', `/decks/${legacy}/duplicate`, {})).status, 400);
+    assert.strictEqual(await db.get("SELECT id FROM decks WHERE name = 'Over limit (Copy)'"), undefined);
+    assert.strictEqual((await request('PUT', `/decks/${legacy}/editor`, {
+      ...draft, name: 'Corrected', commander_card_id: null, cards: [{ card_id: 'land', quantity: 1, pulled: false }]
+    })).status, 200);
     const largeBackup = (await request('GET', '/export?format=backup')).body;
     const largeBaseline = largeBackup.deck_revisions.find(row => row.deck_id === large.body.id && row.kind === 'baseline');
     assert.strictEqual(JSON.parse(largeBaseline.snapshot).target_size, 301);
     assert.strictEqual((await request('POST', '/import', { format: 'backup', data: largeBackup }, 2)).status, 200,
       'an exported baseline over the editor limit remains a valid complete backup');
+    const corrected = await db.get("SELECT id FROM decks WHERE user_id = 2 AND name = 'Corrected'");
+    const oversized = await db.get("SELECT id, snapshot FROM deck_revisions WHERE deck_id = ? AND kind = 'baseline'", [corrected.id]);
+    assert.strictEqual(JSON.parse(oversized.snapshot).cards[0].quantity, 2147483648, 'correction preserves the original history');
+    assert.strictEqual((await request('POST', `/decks/${corrected.id}/revisions/${oversized.id}/restore`, {}, 2)).status, 400,
+      'history cannot reintroduce an out-of-range quantity into a live deck');
     const copiedLarge = await db.get("SELECT id FROM decks WHERE user_id = 2 AND name = 'Large container deck'");
+    assert.strictEqual((await request('GET', `/decks/${copiedLarge.id}`, undefined, 2)).body.cards[0].quantity, 2147483647);
     const copiedLargeHistory = (await request('GET', `/decks/${copiedLarge.id}/revisions`, undefined, 2)).body.revisions;
     const copiedLargeBaseline = copiedLargeHistory.find(row => row.kind === 'baseline');
     assert.strictEqual(copiedLargeBaseline.snapshot.target_size, 301);

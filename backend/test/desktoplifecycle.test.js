@@ -8,8 +8,20 @@ const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const vm = require('node:vm');
 const sqlite3 = require('sqlite3');
+const { waitForHealth } = require('../scripts/smoke-package');
 
-async function backendDrain(mode) {
+async function rejectedPackage(source, expected) {
+  const child = spawn(process.execPath, ['-e', source], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+  const closed = once(child, 'close');
+  try {
+    await assert.rejects(waitForHealth(child), expected);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await closed;
+  }
+}
+
+async function backendDrain(mode, desktop) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'manafolio-drain-'));
   const database = path.join(root, 'test.db');
   const child = spawn(process.execPath, ['-e', `
@@ -37,7 +49,8 @@ async function backendDrain(mode) {
   `], {
     cwd: path.join(__dirname, '..'),
     env: { ...process.env, DB_PATH: database, CV_MODEL_DIR: path.join(root, 'models'), PORT: '0', HTTPS_PORT: '',
-      MANAFOLIO_WINDOWS_APP: '1', DEFAULT_ADMIN_PASSWORD: '', CATALOG_AUTO_UPDATE: '0', BACKUP_INTERVAL_HOURS: '0' },
+      MANAFOLIO_WINDOWS_APP: desktop === 'windows' ? '1' : '', MANAFOLIO_LINUX_APP: desktop === 'linux' ? '1' : '',
+      DEFAULT_ADMIN_PASSWORD: '', CATALOG_AUTO_UPDATE: '0', BACKUP_INTERVAL_HOURS: '0' },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   let output = '';
@@ -55,16 +68,13 @@ async function backendDrain(mode) {
     child.on('message', receive);
   });
   try {
-    const { port } = await message('listening');
-    let ready = false;
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1000) });
-      ready = response.ok;
-      await response.text();
-      if (ready) break;
-      await delay(20);
+    const port = await waitForHealth(child);
+    if (mode === 'disconnect') {
+      child.disconnect();
+      const result = await Promise.race([exited, delay(10000, undefined, { ref: false })]);
+      assert.deepEqual(result, [0, null], `Desktop disconnect did not stop its server: ${output}`);
+      return;
     }
-    assert.ok(ready, output);
     const writeHeld = message('write-held');
     child.send({ type: 'hold-write' });
     await writeHeld;
@@ -130,7 +140,7 @@ async function desktopDeadline(isWindows) {
     setTitle() {}
     async loadURL() {}
   }
-  const lines = new EventEmitter();
+  const requests = [];
   server.stdout = new EventEmitter();
   server.stderr = new EventEmitter();
   const mocks = {
@@ -143,9 +153,13 @@ async function desktopDeadline(isWindows) {
       mkdirSync() {}, chmodSync() {}, openSync: () => 1, fchmodSync() {},
       writeSync: (_fd, bytes, offset, length) => { records.push(bytes.toString()); return length; },
     },
-    'node:child_process': { spawn: () => server },
-    'node:readline': { createInterface: () => lines },
-    'node:http': { get: (_url, _options, callback) => {
+    'node:child_process': { spawn: (_file, _args, options) => {
+      assert.ok(options.stdio.includes('ipc'));
+      assert.equal(options.env[isWindows ? 'MANAFOLIO_WINDOWS_APP' : 'MANAFOLIO_LINUX_APP'], '1');
+      return server;
+    } },
+    'node:http': { get: (url, _options, callback) => {
+      requests.push(url);
       callback({ statusCode: 200, headers: { 'x-app-name': 'Manafolio' }, resume() {} });
       return new EventEmitter();
     } },
@@ -161,8 +175,10 @@ async function desktopDeadline(isWindows) {
     clearTimeout: timer => { if (timer) timer.cleared = true; },
   });
   await Promise.resolve();
-  if (isWindows) server.emit('message', { type: 'listening', port: 3001 });
-  else lines.emit('line', 'MANAFOLIO_READY:3001');
+  server.stdout.emit('data', 'MANAFOLIO_READY:3001\n');
+  server.emit('message', { type: 'listening', port: 65536 });
+  server.emit('message', { type: 'listening', port: 49152 });
+  assert.deepEqual(requests, ['http://localhost:49152/api/health']);
   await Promise.resolve();
   assert.equal(timers.shift().cleared, true, 'healthy startup clears its deadline');
   const [quit] = app.listeners('before-quit');
@@ -183,8 +199,8 @@ async function desktopDeadline(isWindows) {
   response = 0;
   assert.equal(timers.length, 1, 'repeated quit requests share the same deadline');
   assert.equal(timers[0].milliseconds, 30000);
-  assert.equal(messages.length, isWindows ? 1 : 0);
-  assert.deepEqual(signals, isWindows ? [] : ['SIGTERM']);
+  assert.deepEqual(messages.map(message => message.type), ['shutdown']);
+  assert.deepEqual(signals, []);
   await timers[0].callback();
   assert.equal(dialogs.length, 1, 'both desktop platforms surface stalled shutdown');
   assert.equal(dialogs[0].defaultId, 0, 'waiting is the safe default');
@@ -205,6 +221,22 @@ async function desktopDeadline(isWindows) {
 (async () => {
   await desktopDeadline(false);
   await desktopDeadline(true);
-  for (const mode of process.platform === 'win32' ? ['ipc'] : ['ipc', 'SIGTERM', 'SIGINT', 'SIGUSR2']) await backendDrain(mode);
+  await rejectedPackage('process.exit(7)', error => error.cause?.message.includes('exited before readiness (7)'));
+  await rejectedPackage(`
+    const server = require('node:http').createServer((req, res) => res.end('{"status":"ok"}'));
+    server.listen(0, '127.0.0.1', () => process.send({ type: 'listening', port: server.address().port }));
+  `, /X-App-Name/);
+  await rejectedPackage(`
+    const server = require('node:http').createServer((req, res) => {
+      res.setHeader('X-App-Name', 'Manafolio');
+      res.end('{"status":"db_unavailable"}');
+    });
+    server.listen(0, '127.0.0.1', () => process.send({ type: 'listening', port: server.address().port }));
+  `, /db_unavailable/);
+  for (const desktop of ['linux', 'windows']) {
+    await backendDrain('ipc', desktop);
+    await backendDrain('disconnect', desktop);
+  }
+  if (process.platform !== 'win32') for (const signal of ['SIGTERM', 'SIGINT', 'SIGUSR2']) await backendDrain(signal);
   console.log('Desktop shutdown drains HTTP and SQLite for IPC/signals, and requires consent before forced termination.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

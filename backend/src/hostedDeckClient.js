@@ -105,7 +105,7 @@ async function listModels(provider, apiKey, signal, requireImages = false) {
 
 async function validateKey(provider, apiKey, signal) {
   if (provider === 'gemini') {
-    await listModels(provider, apiKey, signal);
+    return listModels(provider, apiKey, signal);
   } else {
     const result = await request(provider, apiKey, 'key', undefined, signal);
     if (!result.data || typeof result.data !== 'object' || Array.isArray(result.data)) {
@@ -157,13 +157,14 @@ function client(provider) {
     if (!apiKey) throw failure(409, `Connect ${name} with your API key in Settings first.`);
     return listModels(provider, apiKey, signal);
   }
-  async function account(userId, { signal } = {}) {
+  async function account(userId, { signal, modelLists } = {}) {
     const apiKey = await savedKey(userId, provider);
     if (!apiKey) return { connected: false };
-    await validateKey(provider, apiKey, signal);
+    const available = await validateKey(provider, apiKey, signal);
+    if (available) modelLists?.set(apiKey, available);
     return { connected: true };
   }
-  async function suggest(userId, prompt, outputSchema, { model, reasoning_effort, signal, images = [] } = {}, onProgress) {
+  async function suggest(userId, prompt, outputSchema, { model, reasoning_effort, signal, images = [], modelLists } = {}, onProgress) {
     if (typeof prompt !== 'string' || !prompt.trim()) throw failure(400, 'A recommendation request is required.');
     if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) throw failure(413, 'The owned inventory is too large for one AI request. No cards were sent.');
     if (!outputSchema || outputSchema.type !== 'object' || outputSchema.additionalProperties !== false) {
@@ -179,7 +180,7 @@ function client(provider) {
     progress({ stage: 'connecting' });
     const apiKey = await savedKey(userId, provider);
     if (!apiKey) throw failure(409, `Connect ${name} with your API key in Settings first.`);
-    const available = await listModels(provider, apiKey, signal, images.length > 0);
+    const available = modelLists?.get(apiKey) ?? await listModels(provider, apiKey, signal, images.length > 0);
     if (!available.models.some(item => item.id === model)) {
       throw failure(400, `The selected ${name} model is unavailable or does not support ${images.length ? 'image input and ' : ''}structured output. Refresh the model list in Settings.`);
     }

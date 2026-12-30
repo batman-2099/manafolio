@@ -124,6 +124,7 @@ window.fetch = async (input, opts = {}) => {
   }
   if ((method === 'PUT' && /^\/api\/locations\/\d+$/.test(path)) || (method === 'POST' && path === '/api/locations')) {
     const body = JSON.parse(opts.body || '{}');
+    if (method === 'PUT' && ('compartment_count' in body || 'compartment_capacity' in body)) return unavailable();
     const unit = routes['/api/storage-units'].find(item => item.id === body.storage_unit_id);
     if (body.storage_unit_id != null && !unit) return json({ error: 'Storage unit not found.' }, 404);
     let location = routes['/api/locations'].find(item => item.id === Number(path.split('/').pop()));

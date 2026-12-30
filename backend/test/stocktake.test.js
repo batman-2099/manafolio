@@ -103,6 +103,7 @@ async function main() {
     assert.strictEqual((await request('POST', endpoint, { ...payload, revision: snapshot.revision })).status, 409);
     assert.deepStrictEqual(await state(), changed, 'stale rejection cannot partially apply');
   }
+  await db.run('UPDATE deck_card_allocations SET quantity = 1 WHERE deck_id = ?', [deck]);
   await db.run("UPDATE locations SET name = 'Sample stocktake' WHERE id = ?", [location]);
   await db.run('UPDATE collection SET location_id = ?, compartment_id = ? WHERE id = ?', [location, compartment, ids[1]]);
   snapshot = (await request('GET', endpoint)).body;

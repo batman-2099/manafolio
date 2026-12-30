@@ -45,6 +45,13 @@ test('demo rejects unavailable operations without pretending to save, retaining 
     assert.equal((await (await request('/api/decks/4')).json()).sleeved, 2);
     assert.equal((await (await request('/api/decks')).json()).find(deck => deck.id === 4).sleeved, 2);
 
+    const [location] = await (await request('/api/locations')).json();
+    for (const change of [{ compartment_count: 3 }, { compartment_capacity: 10 }]) {
+      const result = await request(`/api/locations/${location.id}`, 'PUT', { ...change, name: 'Do not partially save' });
+      assert.equal(result.status, 503);
+      assert.equal((await (await request(`/api/locations/${location.id}`)).json()).name, location.name);
+    }
+
     const createdResponse = await request('/api/storage-units', 'POST', { name: 'Session shelf', type: 'Other' });
     assert.equal(createdResponse.status, 201);
     const created = await createdResponse.json();

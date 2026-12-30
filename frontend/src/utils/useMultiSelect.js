@@ -3,14 +3,7 @@ import { useLongPress } from './useLongPress';
 import { decodePrinting } from './cardOptions';
 import { useT } from './i18n';
 
-// Long-press-to-arm multi-select + bulk actions over collection entries. Shared
-// by CollectionList and the scanner's recent-scans strip so both get the same
-// UX and hit the same /api/collection/bulk endpoint. onChanged({ ids, action,
-// value }) runs after a successful bulk action; the caller refreshes its own
-// data (refetch, or prune a local list). Selection is cleared before onChanged,
-// so the acted-on ids are passed along. Optional `guard()` returns a message
-// string to block arming/bulk (e.g. a locked container) or a falsy value to
-// allow it; the message is shown as a toast.
+// onChanged receives only successful IDs. Rejected deck entries stay selected for retry.
 export function useMultiSelect({ showToast, onChanged, guard } = {}) {
   const { t } = useT();
   const [selectMode, updateSelectMode] = useState(false);
@@ -100,27 +93,26 @@ export function useMultiSelect({ showToast, onChanged, guard } = {}) {
     if (confirmMsg && !window.confirm(confirmMsg)) return;
     pendingRef.current = true;
     setBulkPending(true);
-    let changed = false;
+    let changed;
     try {
+      const printing = action === 'printing' ? decodePrinting(value) : null;
       const res = await fetch('/api/collection/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entry_ids: ids, action, value: action === 'printing' ? decodePrinting(value).printing : value,
-          ...(action === 'printing' ? { foil_treatment: decodePrinting(value).foil_treatment } : {}) })
+        body: JSON.stringify({ entry_ids: ids, action, value: printing ? printing.printing : value,
+          foil_treatment: printing?.foil_treatment })
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        showToast(data.message || t('bulk.done'), 'success');
-        anchorId.current = null;
-        updateSelectedIds(prev => {
-          const next = new Set(prev);
-          for (const id of ids) next.delete(id);
-          return next;
-        });
-        changed = true;
-      } else {
-        showToast(data.error || t('bulk.errAction'), 'error');
+      if (!res.ok || (action === 'add_to_deck' && !data.affected)) {
+        showToast(data.error || data.message || t('bulk.errAction'), 'error');
+        return false;
       }
+      const rejected = new Set(data.rejected_ids);
+      const partial = rejected.size > 0;
+      showToast(data.message || t('bulk.done'), partial ? 'error' : 'success');
+      anchorId.current = null;
+      updateSelectedIds(rejected);
+      changed = { ids: partial ? ids.filter(id => !rejected.has(id)) : ids, action, value, partial };
     } catch (err) {
       console.error(err);
       showToast(t('bulk.errAction'), 'error');
@@ -128,10 +120,8 @@ export function useMultiSelect({ showToast, onChanged, guard } = {}) {
       pendingRef.current = false;
       setBulkPending(false);
     }
-    // The owning action clears only its snapshot, then allows the caller to
-    // exit selection mode. Failed actions leave the selection available to retry.
-    if (changed) onChanged && onChanged({ ids, action, value });
-    return changed;
+    if (changed) onChanged?.(changed);
+    return !!changed;
   };
 
   return {

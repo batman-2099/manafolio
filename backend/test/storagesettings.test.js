@@ -220,6 +220,28 @@ async function main() {
   assert.strictEqual(await db.get("SELECT id FROM locations WHERE name = 'Atomic compartments'"), undefined);
   await db.run('DROP TRIGGER reject_second_compartment');
 
+  const resizeUrl = `/locations/${loc.lastID}`;
+  for (const field of ['compartment_count', 'compartment_capacity']) {
+    for (const value of [null, true, '2', 1.5, 0, -1, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.strictEqual((await save(resizeUrl, 'PUT', { [field]: value, name: 'Invalid resize' })).status, 400);
+    }
+  }
+  assert.strictEqual((await save(resizeUrl, 'PUT', { compartment_count: 10001 })).status, 400);
+  assert.strictEqual((await detail(loc.lastID)).name, 'Rules retained');
+  assert.strictEqual((await save(`/locations/${otherLocation.lastID}`, 'PUT', { compartment_count: 1 })).status, 404);
+  assert.strictEqual((await save(resizeUrl, 'PUT', { locked: true })).status, 200);
+  assert.strictEqual((await save(resizeUrl, 'PUT', { compartment_count: 1 })).status, 409);
+  assert.strictEqual((await save(resizeUrl, 'PUT', { locked: false })).status, 200);
+  assert.deepStrictEqual(await db.all('SELECT * FROM compartments WHERE location_id = ? ORDER BY id', [loc.lastID]), compartmentsBefore);
+
+  await db.run('UPDATE compartments SET idx = 5, capacity = 11 WHERE id = ?', [addedRow.id]);
+  assert.strictEqual((await save(resizeUrl, 'PUT', { type: 'Binder', compartment_count: 4 })).status, 200);
+  const expanded = await (await fetch(`${base}/api${resizeUrl}/compartments`)).json();
+  assert.deepStrictEqual(expanded.map(c => [c.display_label, c.capacity]),
+    [['Page 1', 42], ['Page 2', 42], ['Page 5', 11], ['Page 6', 11]], 'append after the last index, inheriting its capacity');
+  assert.strictEqual((await save(resizeUrl, 'PUT', { compartment_capacity: 10001 })).status, 200);
+  assert.deepStrictEqual(await db.all('SELECT DISTINCT capacity FROM compartments WHERE location_id = ?', [loc.lastID]), [{ capacity: 10001 }]);
+
   const { loadSetsCache, sortCards, getSortCategory } = require('../src/utils/compartmentSort');
   await db.run(`INSERT INTO sets (id, name, release_date) VALUES
     ('resort-z', 'Zebra Set', '2000-01-01'), ('resort-a', 'Alpha Set', '2020-01-01')`);

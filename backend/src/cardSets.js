@@ -1,11 +1,4 @@
-// Set discovery and card-list caching: which sets a game has, and fetching a
-// set's cards into card_cache.
-//
-// This file used to build per-set ORB feature indexes for set-scoped scanning.
-// That pipeline is gone — scanning is CollectorVision embeddings now (cvScan +
-// catalog) — and filling card_cache, which had only ever run as a SIDE EFFECT of
-// indexing, is what survives as a job in its own right. Its ORB imports (opencv,
-// sharp, fs) and tuning constants went with it; nothing here reads pixels.
+// Set discovery and card-list caching for the scan catalog.
 const languages = require('./utils/languages');
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -74,13 +67,13 @@ async function getScanExclusions() {
 // Does this child set survive the user's scan exclusions? One definition, shared
 // by everything that folds children into their parent, so the family a build
 // indexes and the family the UI lists can never drift apart.
-function childAllowed(s, exclusions, excludeChildCodes) {
+function childAllowed(s, exclusions) {
   if (!s.parent_set_code || !s.code || s.digital) return false;
   if (exclusions.tokens && s.set_type === 'token') return false;
   if (exclusions.artCards && s.set_type === 'memorabilia') return false;
   if (exclusions.jumpstart && s.set_type === 'starter') return false;
   if (exclusions.promos && s.set_type === 'promo') return false;
-  return !excludeChildCodes?.includes(s.code);
+  return true;
 }
 
 const childBrief = (s) => ({
@@ -91,12 +84,7 @@ const childBrief = (s) => ({
   type: s.set_type || 'subset',
 });
 
-// Every parent's children in ONE pass, as normalized-parent-code -> children[].
-//
-// This replaced a per-parent lookup that cost a settings query plus a full scan
-// of the ~900 entry Scryfall set list EACH TIME: a caller wanting children for
-// every set in the catalogue paid that ~460 times per request. One query, one
-// pass, same answer — and now the only shape of this question anything asks.
+// Every parent's children in one pass, keyed by normalized parent code.
 async function getMtgChildSetMap() {
   const [sets, exclusions] = await Promise.all([getScryfallSets(), getScanExclusions()]);
   const map = new Map();
@@ -115,13 +103,13 @@ async function getMtgChildSetMap() {
 // indexes tokens/art/etc., not just the 408 main-set prints. Digital-only sets
 // (Alchemy) are skipped — no physical card to scan. include:extras stops Scryfall
 // hiding tokens/emblems; -is:digital drops any stray digital print.
-async function mtgSetFamilyQuery(set, lang, { excludeChildCodes = [] } = {}) {
+async function mtgSetFamilyQuery(set, lang) {
   const code = norm(set);
   const codes = new Set([code]);
   const exclusions = await getScanExclusions();
   const data = await getScryfallSets();
   for (const s of data) {
-    if (childAllowed(s, exclusions, excludeChildCodes) && norm(s.parent_set_code) === code) {
+    if (childAllowed(s, exclusions) && norm(s.parent_set_code) === code) {
       codes.add(s.code.toLowerCase());
     }
   }
@@ -176,36 +164,24 @@ async function fetchMtgSet(query, lang) {
   const scryfallApi = require('./scryfallApi');
   const url = mtgSearchUrl(query, lang, '&order=set');
   const cards = [];
-  let pages = 0;
-  try {
-    for await (const data of scryfallApi.searchPages(url)) {
-      pages++;
-      for (const c of data.data) {
-        if (c.image_uris?.normal) cards.push(c);
-        else for (const face of c.card_faces || []) {
-          if (face.image_uris?.normal) cards.push(c);
-        }
+  for await (const data of scryfallApi.searchPages(url)) {
+    for (const c of data.data) {
+      if (c.image_uris?.normal) cards.push(c);
+      else for (const face of c.card_faces || []) {
+        if (face.image_uris?.normal) cards.push(c);
       }
-      await sleep(120);
     }
-  } catch (error) {
-    if (!pages && error.response?.status === 404 && error.response?.data?.object === 'error'
-        && error.response.data.code === 'not_found') return [];
-    throw error;
+    await sleep(120);
   }
   return cards;
 }
 
 
-// Fetch a set from its provider and cache its cards. This was once half of a job
-// that also built an ORB index for the set; the index half is gone and this half
-// is what the catalog builder calls.
-//
-// Returns the fetched cards so a caller can count them.
-async function cacheSetCards(game, set, lang, { excludeChildCodes = [] } = {}) {
+// Cache the set family and return its scannable faces for the catalog count.
+async function cacheSetCards(game, set, lang) {
   if (game !== 'mtg') throw new Error('Unsupported game');
   const code = langOf(lang);
-  const { codes, query } = await mtgSetFamilyQuery(set, code, { excludeChildCodes });
+  const { codes, query } = await mtgSetFamilyQuery(set, code);
   const cards = await fetchMtgSet(query, code);
   if (cards.length) await cacheFetchedCards(cards, code);
 

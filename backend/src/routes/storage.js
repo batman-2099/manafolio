@@ -23,16 +23,7 @@ const MANA_SYMBOLS = { White: 'W', Blue: 'U', Black: 'B', Red: 'R', Green: 'G', 
 
 const router = express.Router();
 
-// The card rows behind a list of collection entry ids, keyed by id.
-//
-// One query for the whole batch. Both batch endpoints below used to run this same
-// SELECT once per entry inside their loop — filing 200 cards meant 200 round trips
-// to fetch data one statement could return — and they carried two near-identical
-// copies of the column list, which had already drifted apart (one aliased entry_id
-// and selected image_url, the other did neither).
-//
-// Callers index this by id so they keep iterating entry_ids in the order the client
-// sent: placement is sequential, each card filling the slot the one before it left.
+// Key the batch by entry ID so sequential placement follows the client's order.
 async function loadEntries(entryIds, userId) {
   if (!entryIds.length) return new Map();
   const holes = entryIds.map(() => '?').join(',');
@@ -280,6 +271,7 @@ router.get('/locations', async (req, res) => {
 
 const RULE_TYPES = ['any', 'alphabetical_range', 'specific_sets', 'compound'];
 const GAME_RESTRICTIONS = ['mtg'];
+const MAX_COMPARTMENTS = 10000;
 // Mirrors the locations.type CHECK constraint in db.js.
 const LOCATION_TYPES = ['Binder', 'Toploader Binder', 'Box', 'Toploader Box', 'Graded Slab Box', 'Display Shelf / Stand', 'Deck Box', 'Tin / Case', 'Other'];
 
@@ -313,8 +305,8 @@ router.post('/locations', async (req, res) => {
     return res.status(400).json({ error: 'Compartment count and capacity must be positive safe integers' });
   }
   // Like collection additions, bound expanded rows per request, not capacity.
-  if (Number(plan.count) > 10000) {
-    return res.status(400).json({ error: 'Compartment count must not exceed 10000' });
+  if (Number(plan.count) > MAX_COMPARTMENTS) {
+    return res.status(400).json({ error: `Compartment count must not exceed ${MAX_COMPARTMENTS}` });
   }
   try {
     await validateStorageUnit(storage_unit_id, req.user.id);
@@ -528,7 +520,14 @@ router.post('/locations/:id/transfer', async (req, res) => {
 
 router.put('/locations/:id', async (req, res) => {
   const { id } = req.params;
-  const { name, type, sort_order, foil_sorting, rule_type, rule_config, game, locked, allow_stacking, sleeved, storage_unit_id } = req.body;
+  const { name, type, sort_order, foil_sorting, rule_type, rule_config, game, locked, allow_stacking, sleeved,
+    storage_unit_id, cover_card_id, compartment_count, compartment_capacity } = req.body;
+  if (compartment_count !== undefined && (!Number.isSafeInteger(compartment_count) || compartment_count < 1 || compartment_count > MAX_COMPARTMENTS)) {
+    return res.status(400).json({ error: `Compartment count must be an integer between 1 and ${MAX_COMPARTMENTS}` });
+  }
+  if (compartment_capacity !== undefined && (!Number.isSafeInteger(compartment_capacity) || compartment_capacity < 1)) {
+    return res.status(400).json({ error: 'Compartment capacity must be a positive safe integer' });
+  }
   if (sleeved !== undefined && (!Number.isInteger(sleeved) || sleeved < 0 || sleeved > 3)) {
     return res.status(400).json({ error: 'Sleeved must be an integer between 0 and 3' });
   }
@@ -546,97 +545,96 @@ router.put('/locations/:id', async (req, res) => {
     return res.status(400).json({ error: 'rule_config must be valid JSON' });
   }
   try {
-    const loc = await db.get(`SELECT id, game, sort_order, foil_sorting, inventory_type FROM locations WHERE id = ? AND user_id = ?`, [id, req.user.id]);
-    if (!loc) {
-      return res.status(404).json({ error: 'Location not found' });
-    }
-    await validateStorageUnit(storage_unit_id, req.user.id);
-    if (loc.game != null && !['mtg', 'any'].includes(loc.game)) {
-      return res.status(400).json({ error: 'Unsupported game' });
-    }
-    if (req.body.inventory_type !== undefined && req.body.inventory_type !== loc.inventory_type) {
-      return res.status(400).json({ error: 'Container inventory cannot be changed after creation' });
-    }
-    const { cover_card_id } = req.body;
-    if (cover_card_id !== undefined && cover_card_id !== null) {
-      if (typeof cover_card_id !== 'string' || !await db.get(
-        `SELECT c.id FROM collection c JOIN card_cache cc ON cc.id = c.card_id
-         WHERE c.location_id = ? AND c.user_id = ? AND c.card_id = ? AND COALESCE(c.list_type, 'collection') = ? AND cc.image_url IS NOT NULL AND cc.image_url != ''`,
-        [id, req.user.id, cover_card_id, loc.inventory_type]
-      )) return res.status(400).json({ error: 'Choose a card image from this container' });
-    }
-
-    if (name) {
-      const dup = await db.get(`SELECT id FROM locations WHERE name = ? AND user_id = ? AND id != ?`, [name, req.user.id, id]);
-      if (dup) {
-        return res.status(400).json({ error: 'A location with this name already exists' });
+    const result = await db.withTransaction(async () => {
+      const loc = await db.get(`SELECT id, type, locked, game, sort_order, foil_sorting, inventory_type FROM locations WHERE id = ? AND user_id = ?`, [id, req.user.id]);
+      if (!loc) return { status: 404, error: 'Location not found' };
+      if (loc.locked && (compartment_count !== undefined || compartment_capacity !== undefined)) {
+        return { status: 409, error: 'Unlock this container before resizing it' };
       }
-    }
-
-    const evicted = await db.withTransaction(async () => {
-    // Switching to Custom: bake the outgoing scheme into stored positions so the
-    // manual order starts from the currently-sorted layout instead of stale
-    // positions (which would render jumbled). Must run before the UPDATE, while
-    // loc.sort_order still holds the old scheme.
-    if (sort_order === 'custom' && loc.sort_order && loc.sort_order !== 'custom') {
-      const comps = await db.all(`SELECT id FROM compartments WHERE location_id = ?`, [id]);
-      for (const c of comps) {
-        await rebalanceCompartmentByScheme(db, c.id, loc.sort_order, foil_sorting || loc.foil_sorting);
+      await validateStorageUnit(storage_unit_id, req.user.id);
+      if (loc.game != null && !['mtg', 'any'].includes(loc.game)) {
+        return { status: 400, error: 'Unsupported game' };
       }
-    }
+      if (req.body.inventory_type !== undefined && req.body.inventory_type !== loc.inventory_type) {
+        return { status: 400, error: 'Container inventory cannot be changed after creation' };
+      }
+      if (cover_card_id != null) {
+        if (typeof cover_card_id !== 'string' || !await db.get(
+          `SELECT c.id FROM collection c JOIN card_cache cc ON cc.id = c.card_id
+           WHERE c.location_id = ? AND c.user_id = ? AND c.card_id = ? AND COALESCE(c.list_type, 'collection') = ? AND cc.image_url IS NOT NULL AND cc.image_url != ''`,
+          [id, req.user.id, cover_card_id, loc.inventory_type]
+        )) return { status: 400, error: 'Choose a card image from this container' };
+      }
+      if (name) {
+        const dup = await db.get(`SELECT id FROM locations WHERE name = ? AND user_id = ? AND id != ?`, [name, req.user.id, id]);
+        if (dup) return { status: 400, error: 'A location with this name already exists' };
+      }
 
-    await db.run(`
-      UPDATE locations
-      SET
-        name = COALESCE(?, name),
-        type = COALESCE(?, type),
-        sort_order = COALESCE(?, sort_order),
-        foil_sorting = COALESCE(?, foil_sorting),
-        rule_type = COALESCE(?, rule_type),
-        rule_config = CASE WHEN ? THEN ? ELSE rule_config END,
-        game = COALESCE(?, game),
-        locked = COALESCE(?, locked),
-        allow_stacking = COALESCE(?, allow_stacking),
-        sleeved = COALESCE(?, sleeved),
-        storage_unit_id = CASE WHEN ? THEN ? ELSE storage_unit_id END,
-        cover_card_id = CASE WHEN ? THEN ? ELSE cover_card_id END
-      WHERE id = ? AND user_id = ?
-    `, [name, type, sort_order, foil_sorting, rule_type, rule_config !== undefined ? 1 : 0, ruleConfigJson ?? null, game,
-        locked === undefined ? null : (locked ? 1 : 0),
-        allow_stacking === undefined ? null : (allow_stacking ? 1 : 0),
-        sleeved ?? null,
-        storage_unit_id !== undefined ? 1 : 0, storage_unit_id ?? null,
-        cover_card_id !== undefined ? 1 : 0, cover_card_id ?? null,
-        id, req.user.id]);
-    if (game !== undefined) {
-      await db.run(`UPDATE decks SET container_id = NULL WHERE container_id = ? AND user_id = ?
-        AND NOT EXISTS (SELECT 1 FROM locations WHERE id = decks.container_id
-          AND inventory_type = decks.inventory_type AND game IN ('mtg', 'any'))`, [id, req.user.id]);
-    }
-
-    let evicted = 0;
-    if (rule_type !== undefined || rule_config !== undefined || game !== undefined) {
-      const updated = await db.get(`SELECT id, rule_type, rule_config, game, inventory_type FROM locations WHERE id = ? AND user_id = ?`, [id, req.user.id]);
-      const stored = await db.all(`
-        SELECT c.id as entry_id, c.card_id, c.reverse_card_id, c.printing, c.foil_treatment, c.language, c.favorite, c.is_trade, c.list_type,
-               ${RULE_CARD_COLUMNS}
-        FROM collection c
-        JOIN card_cache cc ON c.card_id = cc.id
-        WHERE c.location_id = ? AND c.user_id = ? AND COALESCE(c.list_type, 'collection') = ?
-      `, [id, req.user.id, loc.inventory_type]);
-      for (const entry of stored) {
-        entry.printing = entry.printing || 'Normal';
-        entry.language = entry.language || 'English';
-        try { entry.types = JSON.parse(entry.types || '[]'); } catch { entry.types = []; }
-        if (!locationAcceptsCard(updated, entry)) {
-          await db.run(`UPDATE collection SET location_id = NULL, compartment_id = NULL, position = 0 WHERE id = ? AND user_id = ?`, [entry.entry_id, req.user.id]);
-          evicted++;
+      // Bake the outgoing sort into stored positions before switching to manual order.
+      if (sort_order === 'custom' && loc.sort_order && loc.sort_order !== 'custom') {
+        const comps = await db.all(`SELECT id FROM compartments WHERE location_id = ?`, [id]);
+        for (const c of comps) {
+          await rebalanceCompartmentByScheme(db, c.id, loc.sort_order, foil_sorting || loc.foil_sorting);
         }
       }
-    }
-    return evicted;
+
+      await db.run(`
+        UPDATE locations
+        SET
+          name = COALESCE(?, name),
+          type = COALESCE(?, type),
+          sort_order = COALESCE(?, sort_order),
+          foil_sorting = COALESCE(?, foil_sorting),
+          rule_type = COALESCE(?, rule_type),
+          rule_config = CASE WHEN ? THEN ? ELSE rule_config END,
+          game = COALESCE(?, game),
+          locked = COALESCE(?, locked),
+          allow_stacking = COALESCE(?, allow_stacking),
+          sleeved = COALESCE(?, sleeved),
+          storage_unit_id = CASE WHEN ? THEN ? ELSE storage_unit_id END,
+          cover_card_id = CASE WHEN ? THEN ? ELSE cover_card_id END
+        WHERE id = ? AND user_id = ?
+      `, [name, type, sort_order, foil_sorting, rule_type, rule_config !== undefined ? 1 : 0, ruleConfigJson ?? null, game,
+          locked === undefined ? null : (locked ? 1 : 0),
+          allow_stacking === undefined ? null : (allow_stacking ? 1 : 0),
+          sleeved ?? null,
+          storage_unit_id !== undefined ? 1 : 0, storage_unit_id ?? null,
+          cover_card_id !== undefined ? 1 : 0, cover_card_id ?? null,
+          id, req.user.id]);
+      if (game !== undefined) {
+        await db.run(`UPDATE decks SET container_id = NULL WHERE container_id = ? AND user_id = ?
+          AND NOT EXISTS (SELECT 1 FROM locations WHERE id = decks.container_id
+            AND inventory_type = decks.inventory_type AND game IN ('mtg', 'any'))`, [id, req.user.id]);
+      }
+
+      let evicted = 0;
+      if (rule_type !== undefined || rule_config !== undefined || game !== undefined) {
+        const updated = await db.get(`SELECT id, rule_type, rule_config, game, inventory_type FROM locations WHERE id = ? AND user_id = ?`, [id, req.user.id]);
+        const stored = await db.all(`
+          SELECT c.id as entry_id, c.card_id, c.reverse_card_id, c.printing, c.foil_treatment, c.language, c.favorite, c.is_trade, c.list_type,
+                 ${RULE_CARD_COLUMNS}
+          FROM collection c
+          JOIN card_cache cc ON c.card_id = cc.id
+          WHERE c.location_id = ? AND c.user_id = ? AND COALESCE(c.list_type, 'collection') = ?
+        `, [id, req.user.id, loc.inventory_type]);
+        for (const entry of stored) {
+          entry.printing = entry.printing || 'Normal';
+          entry.language = entry.language || 'English';
+          try { entry.types = JSON.parse(entry.types || '[]'); } catch { entry.types = []; }
+          if (!locationAcceptsCard(updated, entry)) {
+            await db.run(`UPDATE collection SET location_id = NULL, compartment_id = NULL, position = 0 WHERE id = ? AND user_id = ?`, [entry.entry_id, req.user.id]);
+            evicted++;
+          }
+        }
+      }
+      if (compartment_capacity !== undefined) await setAllCapacities(id, compartment_capacity);
+      if (compartment_count !== undefined) {
+        await setCompartmentCount(id, req.user.id, type ?? loc.type, compartment_count, compartment_capacity);
+      }
+      return { message: 'Location updated', evicted };
     });
-    res.json({ message: 'Location updated', evicted });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json(result);
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
     console.error(error);
@@ -696,52 +694,42 @@ router.get('/locations/:id/compartments', async (req, res) => {
   }
 });
 
+async function setAllCapacities(locationId, capacity) {
+  await db.run(`UPDATE compartments SET capacity = ? WHERE location_id = ? AND capacity != ?`, [capacity, locationId, capacity]);
+}
+
+async function setCompartmentCount(locationId, userId, type, target, capacity) {
+  // SQLite returns capacity from the row with MAX(idx). Gaps in idx survive deletions.
+  const last = await db.get(`SELECT COUNT(*) AS total, MAX(idx) AS maxIdx, capacity FROM compartments WHERE location_id = ?`, [locationId]);
+  target ??= last.total + 1; // The standalone POST appends one row.
+  if (target < last.total) {
+    const removed = `SELECT id FROM compartments WHERE location_id = ? ORDER BY idx LIMIT -1 OFFSET ?`;
+    await db.run(`UPDATE collection SET location_id = NULL, compartment_id = NULL, position = 0
+      WHERE compartment_id IN (${removed}) AND user_id = ?`, [locationId, target, userId]);
+    await db.run(`DELETE FROM compartments WHERE id IN (${removed})`, [locationId, target]);
+  } else if (target > last.total) {
+    const rowCapacity = capacity ?? (last.capacity || defaultCompartmentPlan(type).capacity);
+    let inserted;
+    for (let i = 1; i <= target - last.total; i++) {
+      inserted = await db.run(`INSERT INTO compartments (location_id, idx, capacity) VALUES (?, ?, ?)`,
+        [locationId, (last.maxIdx || 0) + i, rowCapacity]);
+    }
+    return inserted.lastID;
+  }
+}
+
 router.post('/locations/:id/compartments', async (req, res) => {
   const { id } = req.params;
   try {
     const loc = await db.get(`SELECT id, type FROM locations WHERE id = ? AND user_id = ?`, [id, req.user.id]);
     if (!loc) return res.status(404).json({ error: 'Location not found' });
 
-    const last = await db.get(`SELECT MAX(idx) as maxIdx, capacity FROM compartments WHERE location_id = ? ORDER BY idx DESC LIMIT 1`, [id]);
-    const nextIdx = (last && last.maxIdx ? last.maxIdx : 0) + 1;
-    const capacity = (last && last.capacity) ? last.capacity : defaultCompartmentPlan(loc.type).capacity;
-
-    const result = await db.run(`INSERT INTO compartments (location_id, idx, capacity) VALUES (?, ?, ?)`, [id, nextIdx, capacity]);
-    const created = await db.get(`SELECT * FROM compartments WHERE id = ?`, [result.lastID]);
+    const addedId = await setCompartmentCount(id, req.user.id, loc.type);
+    const created = await db.get(`SELECT * FROM compartments WHERE id = ?`, [addedId]);
     res.status(201).json({ ...created, display_label: compartmentLabel(created, loc.type) });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Failed to add compartment' });
-  }
-});
-
-router.put('/locations/:id/compartments/:comp_id', async (req, res) => {
-  const { id, comp_id } = req.params;
-  const { label, capacity, rule_config, assignedFilters, locked } = req.body;
-  try {
-    const loc = await db.get(`SELECT id FROM locations WHERE id = ? AND user_id = ?`, [id, req.user.id]);
-    if (!loc) return res.status(404).json({ error: 'Location not found' });
-    const comp = await getOwnedCompartment(comp_id, req.user.id);
-    if (!comp || comp.loc_id !== Number(id)) return res.status(404).json({ error: 'Compartment not found' });
-
-    let ruleConfigJson;
-    if (rule_config !== undefined) {
-      try {
-        ruleConfigJson = normalizeRuleConfig(rule_config);
-      } catch {
-        return res.status(400).json({ error: 'rule_config must be valid JSON' });
-      }
-    }
-
-    await db.withTransaction(async () => {
-      await updateCompartment(comp, { label, capacity, rule_config: ruleConfigJson, locked });
-      if (Array.isArray(assignedFilters)) await replaceCompartmentFilters(comp_id, assignedFilters);
-    });
-
-    res.json({ message: 'Compartment updated successfully' });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Failed to update compartment' });
   }
 });
 
@@ -784,7 +772,7 @@ async function getOwnedCompartment(compId, userId) {
 async function updateCompartment(comp, { label, capacity, rule_config, locked }, updateAll = false) {
   if (capacity !== undefined) {
     const cap = Math.max(1, parseInt(capacity, 10) || 1);
-    if (updateAll) await db.run(`UPDATE compartments SET capacity = ? WHERE location_id = ?`, [cap, comp.loc_id]);
+    if (updateAll) await setAllCapacities(comp.loc_id, cap);
     else await db.run(`UPDATE compartments SET capacity = ? WHERE id = ?`, [cap, comp.id]);
   }
   if (label !== undefined) await db.run(`UPDATE compartments SET label = ? WHERE id = ?`, [label || null, comp.id]);
@@ -799,23 +787,31 @@ async function replaceCompartmentFilters(id, filters) {
   }
 }
 
-router.patch('/compartments/:id', async (req, res) => {
-  const { id } = req.params;
-  const updateAll = req.query.updateAll === 'true';
-  const { label, capacity, rule_config, locked } = req.body;
+async function saveCompartment(req, res) {
+  const nested = req.params.comp_id !== undefined;
+  const id = nested ? req.params.comp_id : req.params.id;
+  const { label, capacity, rule_config, locked, assignedFilters } = req.body;
   try {
     const result = await db.withTransaction(async () => {
+      if (nested) {
+        const loc = await db.get(`SELECT id FROM locations WHERE id = ? AND user_id = ?`, [req.params.id, req.user.id]);
+        if (!loc) return { status: 404, error: 'Location not found' };
+      }
       const comp = await getOwnedCompartment(id, req.user.id);
-      if (!comp) return { status: 404, error: 'Compartment not found' };
+      if (!comp || (nested && comp.loc_id !== Number(req.params.id))) return { status: 404, error: 'Compartment not found' };
 
       let ruleConfigJson;
       if (rule_config !== undefined) {
         try { ruleConfigJson = normalizeRuleConfig(rule_config); }
         catch { return { status: 400, error: 'rule_config must be valid JSON' }; }
       }
-      await updateCompartment(comp, { label, capacity, rule_config: ruleConfigJson, locked }, updateAll);
+      await updateCompartment(comp, { label, capacity, rule_config: ruleConfigJson, locked }, !nested && req.query.updateAll === 'true');
 
-      // Evict cards this row/page no longer accepts after a rule change.
+      // Nested PUT maintains assignments without moving cards. Only flat PATCH evicts.
+      if (nested) {
+        if (Array.isArray(assignedFilters)) await replaceCompartmentFilters(id, assignedFilters);
+        return { message: 'Compartment updated successfully' };
+      }
       let evicted = 0;
       if (rule_config !== undefined) {
         const cfg = ruleConfigJson ? JSON.parse(ruleConfigJson) : null;
@@ -841,8 +837,10 @@ router.patch('/compartments/:id', async (req, res) => {
     console.error(error);
     res.status(500).json({ error: 'Failed to update compartment' });
   }
-});
+}
 
+router.put('/locations/:id/compartments/:comp_id', saveCompartment);
+router.patch('/compartments/:id', saveCompartment);
 router.delete('/compartments/:id', deleteCompartment);
 
 router.put('/compartments/:id/filters', async (req, res) => {

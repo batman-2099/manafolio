@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, LoaderCircle, Sparkles, Trash2, Check, X, Square } from 'lucide-react';
 import { useT } from '../utils/i18n';
-import { defaultDeckSize } from '../utils/cardOptions';
+import { defaultDeckSize, isCommanderFormat } from '../utils/cardOptions';
 import { readProgressStream } from '../utils/importStream';
 import MultiSelectDropdown from './MultiSelectDropdown';
 import CardImage from './CardImage';
@@ -63,7 +63,7 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
   const [deckType, setDeckType] = useState('any');
   const [powerLevel, setPowerLevel] = useState(2);
   const [customSize, setCustomSize] = useState(null);
-  const isCommander = /commander|edh|brawl/i.test(format);
+  const isCommander = isCommanderFormat(format);
   const targetSize = sourceDeck?.target_size ?? (isCommander ? null : customSize) ?? defaultDeckSize(format);
   const [prompt, setPrompt] = useState('');
   const [messages, setMessages] = useState([]);

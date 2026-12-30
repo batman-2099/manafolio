@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CreateContainerModal from '../components/CreateContainerModal';
 import SetupWizard from '../components/SetupWizard';
@@ -20,6 +20,16 @@ export async function runUiContainerRegressions() {
   const root = createRoot(host);
   const cases = [];
   const requests = [];
+  const reads = [];
+  let failCardRead = false;
+  let notifications = 0;
+  function StorageParent() {
+    const [statsTrigger, setStatsTrigger] = useState(0);
+    return <LocationManager statsTrigger={statsTrigger} onUpdate={() => {
+      notifications++;
+      setStatsTrigger(value => value + 1);
+    }} showToast={() => {}} />;
+  }
   let settle;
   let closes = 0;
   let cards = [];
@@ -29,22 +39,25 @@ export async function runUiContainerRegressions() {
   window.fetch = async (url, options = {}) => {
     if (options.method && options.method !== 'GET') {
       requests.push({ url, method: options.method, body: JSON.parse(options.body || '{}') });
-      return new Promise(resolve => { settle = (status = 200) => {
+      return new Promise(resolve => { settle = (status = 200, body = { error: 'Fixture failure' }) => {
         if (status < 400 && options.method === 'PUT' && String(url).startsWith('/api/locations/')) {
           locations = locations.map(row => row.id === Number(String(url).split('/').at(-1)) ? { ...row, ...JSON.parse(options.body) } : row);
         }
-        resolve(response({ error: 'Fixture failure' }, status));
+        resolve(response(body, status));
       }; });
     }
+    reads.push(url);
     if (url === '/api/admin/models') return response({ models: [], catalogs: [] });
     if (url === '/api/admin/catalogs') return response({ catalogs: [] });
     if (url === '/api/locations' || url === '/api/locations?inventory_type=collection') return response(locations);
-    if (url === '/api/collection?list_type=collection') return response(cards);
-    if (['/api/storage-units', '/api/sets', '/api/decks'].includes(url)) return response([]);
+    if (url === '/api/collection?list_type=collection') return failCardRead ? response({}, 503) : response(cards);
+    if (url === '/api/decks') return response([{ id: 5, name: 'Sample deck' }]);
+    if (['/api/storage-units', '/api/sets'].includes(url)) return response([]);
     if (url === '/api/card-art/index') return response({});
-    if (url === '/api/locations/1/compartments') return response([1, 2].map(idx => ({
-      id: 10 + idx, location_id: 1, idx, display_label: `Page ${idx}`, capacity: 9, count: 1
-    })));
+    if (url === '/api/locations/1/compartments') return response(Array.from({ length: locations[0].compartment_count }, (_, index) => {
+      const idx = index + 1;
+      return { id: 10 + idx, location_id: 1, idx, display_label: `Page ${idx}`, capacity: locations[0].compartment_capacity ?? 9, count: 1 };
+    }));
     if (url === '/api/locations/3/compartments') return response([{ id: 30, location_id: 3, idx: 1, display_label: 'Token row', capacity: 1, count: locations[2].occupied_slots, capacity_count: locations[2].total_cards }]);
     throw new Error(`Unexpected fixture request: ${url}`);
   };
@@ -381,7 +394,7 @@ export async function runUiContainerRegressions() {
     await clear();
     locations[0] = { ...locations[0], name: 'Sample binder', sort_order: 'custom', compartment_count: 2, total_cards: 3 };
     cards = [1, 2].map(idx => ({ ...cards[0], entry_id: idx, location_id: 1, compartment_id: 10 + idx, position: 1000, quantity: idx === 1 ? 2 : 1 }));
-    await act(async () => root.render(<LocationManager onUpdate={() => {}} showToast={() => {}} />));
+    await act(async () => root.render(<StorageParent />));
     await act(async () => [...host.querySelectorAll('button')].find(node => node.textContent.includes('Sample binder')).click());
     const stacked = [...host.querySelectorAll('.storage-card-position--stacked')];
     assert(stacked.length === 2 && stacked[0].previousElementSibling.textContent === 'Page 1'
@@ -394,6 +407,70 @@ export async function runUiContainerRegressions() {
     assert([...host.querySelectorAll('.storage-gallery-entry .storage-card-position')].map(node => node.textContent).join('; ') === 'Page 1, Slot 1; Page 2, Slot 1',
       'unstacked entries retain their original page and stored slot');
     cases.push('independent same-slot page summaries, hover and unstacked positions');
+
+    await click('collection.select');
+    const entries = () => [...host.querySelectorAll('.storage-gallery-entry')];
+    await act(async () => entries().forEach(entry => entry.click()));
+    await act(async () => {
+      const deck = host.querySelector(`select[aria-label="${en['deck.addToDeck']}"]`);
+      deck.value = '5';
+      deck.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => settle(200, { affected: 1, rejected: 1, rejected_ids: [2] }));
+    assert(entries().map(entry => entry.ariaPressed).join() === 'false,true' && host.textContent.includes('1 selected'),
+      'a partial deck addition leaves just the rejected entry selected for retry');
+    await click('bulk.done');
+    cases.push('partial bulk deck addition retains the rejected storage selection');
+
+    await act(async () => host.querySelector(`button[aria-label="${en['loc.physicalLayout']}"]`).click());
+    await click('loc.arrange');
+    await act(async () => host.querySelector('.binder-pocket:not(.empty)').click());
+    await act(async () => host.querySelector('.binder-pocket.empty').click());
+    const placement = requests.at(-1);
+    assert(placement.url === '/api/collection/1/place' && placement.method === 'POST', 'Arrange places the picked copy');
+    const beforePlacement = notifications;
+    reads.length = 0;
+    failCardRead = true;
+    await act(async () => settle(200, {}));
+    assert(notifications === beforePlacement + 1, 'placement notifies the parent once');
+    for (const url of ['/api/storage-units', '/api/locations?inventory_type=collection', '/api/locations/1/compartments', '/api/collection?list_type=collection']) {
+      assert(reads.filter(read => read === url).length === 1, `one placement refresh for ${url}`);
+    }
+    assert(host.querySelector('[role="alert"]')?.textContent === en['loc.errLoadCards'] && !host.querySelector('.binder-pocket'),
+      'failed collection reload replaces stale placement controls with an explicit error');
+    cards = cards.map(card => card.entry_id === 1 ? { ...card, position: placement.body.slot * 1000 } : card);
+    failCardRead = false;
+    reads.length = 0;
+    await click('loc.retry');
+    assert(reads.filter(url => url === '/api/collection?list_type=collection').length === 1 &&
+      host.querySelector('.storage-pocket-position')?.textContent === String(placement.body.slot),
+      'one explicit retry restores the current placement');
+    await click('loc.doneArranging');
+    cases.push('parent refresh after placement loads each storage resource once, blocks stale cards and supports retry');
+
+    await click('nav.more');
+    await click('loc.containerSettings');
+    await change('.container-settings-panel input[placeholder="Sample binder"]', 'Resized binder');
+    await change('.container-settings-panel input[type="number"][max="500"]', '3');
+    await change('.container-settings-panel input[type="number"]:not([max])', '12');
+    const beforeSave = requests.length;
+    reads.length = 0;
+    await click('admin.saveSettings');
+    const save = requests.at(-1);
+    assert(save.method === 'PUT' && save.url === '/api/locations/1' && save.body.name === 'Resized binder'
+      && save.body.compartment_count === 3 && save.body.compartment_capacity === 12,
+      'save submits the container and resized page plan together');
+    await act(async () => settle(409));
+    assert(host.querySelector('.container-settings-panel [role="alert"]')?.textContent === 'Fixture failure'
+      && !reads.includes('/api/locations/1/compartments') && notifications === beforePlacement + 1,
+      'a rejected save leaves the draft open without partial reconciliation or notification');
+    await click('admin.saveSettings');
+    const closed = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+    await act(async () => settle(200, { evicted: 0 }));
+    assert(requests.length === beforeSave + 2 && host.querySelector('.storage-workspace-main h1')?.textContent === 'Resized binder',
+      'retry saves the complete draft in one mutation and refreshes the workspace');
+    await closed;
+    cases.push('container settings save and retry are atomic');
     return { passed: cases.length, cases };
   } finally {
     await clear();

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useT } from '../utils/i18n';
-import { CONDITIONS, getPrintings, getLanguageNamesForGame, decodePrinting } from '../utils/cardOptions';
+import { CONDITIONS, PRINTINGS, getLanguageNamesForGame, decodePrinting } from '../utils/cardOptions';
 import CardImage from './CardImage';
 import './TradeWorkbench.css';
 import { useReverseTokenPrompt } from '../utils/useReverseTokenPrompt';
@@ -121,7 +121,7 @@ export default function TradeWorkbench({ onUpdate, navigationGuardRef, recovery,
           {card.quantityInvalid && <span className="trade-error" id={errorId} role="alert">{t('trade.quantityError', { max: maxQuantity })}</span>}
         </label>
         {side === 'receiving' && <>
-          <label>{t('card.printing')}<select className="select-control" value={card.printing} onChange={event => setRows(rows.map((row, i) => i === index ? { ...row, printing: event.target.value } : row))}>{getPrintings().map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+          <label>{t('card.printing')}<select className="select-control" value={card.printing} onChange={event => setRows(rows.map((row, i) => i === index ? { ...row, printing: event.target.value } : row))}>{PRINTINGS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
           <label>{t('card.condition')}<select className="select-control" value={card.condition} onChange={event => setRows(rows.map((row, i) => i === index ? { ...row, condition: event.target.value } : row))}>{CONDITIONS.map(option => <option key={option}>{option}</option>)}</select></label>
         </>}
         <button className="btn btn-secondary" onClick={() => setRows(rows.filter((_, i) => i !== index))}>{t('trade.remove')}</button>

@@ -122,12 +122,20 @@ async function main() {
   const rejected = [];
   for (let i = 0; i < 2; i++) rejected.push(await entry('a', 1, rulesLocation.compartments[0], rulesLocation.id));
   const accepted = await entry('b', 1, rulesLocation.compartments[0], rulesLocation.id);
-  const beforeRules = await db.all('SELECT * FROM compartments ORDER BY id');
+  const onlyB = { rules: [{ action: 'include', field: 'name', operator: 'equals', value: 'Card B' }] };
   const beforeEviction = await db.all('SELECT * FROM collection ORDER BY id');
-  const updateRules = () => request('PATCH', `/compartments/${rulesLocation.compartments[0]}?updateAll=true`, {
-    capacity: 42, label: 'Only B', locked: true,
-    rule_config: { rules: [{ action: 'include', field: 'name', operator: 'equals', value: 'Card B' }] }
-  });
+  const nested = `/locations/${rulesLocation.id}/compartments/${rulesLocation.compartments[0]}`;
+  const flat = `/compartments/${rulesLocation.compartments[0]}?updateAll=true`;
+  for (const [method, url] of [['PUT', nested], ['PATCH', flat]]) {
+    assert.strictEqual((await request(method, url, { rule_config: '{', label: 'Invalid' })).status, 400);
+  }
+  assert.strictEqual((await request('PUT', `${nested}?updateAll=true`, { capacity: 12, rule_config: onlyB })).status, 200);
+  assert.deepStrictEqual(await db.all('SELECT capacity, rule_config, label FROM compartments WHERE location_id = ? ORDER BY idx', [rulesLocation.id]),
+    [{ capacity: 12, rule_config: JSON.stringify(onlyB), label: null }, { capacity: 9, rule_config: null, label: null }]);
+  assert.deepStrictEqual(await db.all('SELECT * FROM collection ORDER BY id'), beforeEviction, 'nested PUT saves rules without eviction');
+  assert.strictEqual((await request('PUT', nested, { rule_config: null })).status, 200);
+  const beforeRules = await db.all('SELECT * FROM compartments ORDER BY id');
+  const updateRules = () => request('PATCH', flat, { capacity: 42, label: 'Only B', locked: true, rule_config: onlyB });
   await db.run(`CREATE TRIGGER reject_eviction BEFORE UPDATE OF compartment_id ON collection
     WHEN OLD.id = ${rejected[1]} BEGIN SELECT RAISE(ABORT, 'injected eviction failure'); END`);
   assert.strictEqual((await updateRules()).status, 500);
@@ -168,6 +176,41 @@ async function main() {
     { location_id: null, compartment_id: null, position: 0 });
   assert.deepStrictEqual(await db.all('SELECT * FROM collection WHERE id != ? ORDER BY id', [accepted]),
     beforeDelete.filter(row => row.id !== accepted), 'deleting a container must preserve all other entries');
+
+  const resize = await location(user, 'Resize');
+  const [kept, removed] = resize.compartments;
+  await db.run("UPDATE compartments SET label = 'Keep', locked = 1 WHERE id = ?", [kept]);
+  await db.run('UPDATE compartments SET idx = 4, capacity = 12 WHERE id = ?', [removed]);
+  await db.run("INSERT INTO compartment_assignments VALUES (?, 'Original')", [removed]);
+  await entry('b', 1, kept, resize.id);
+  const filtered = await entry('a', 1, kept, resize.id);
+  const displaced = await entry('b', 1, removed, resize.id);
+  const settings = {
+    name: 'Resized', type: 'Box', sleeved: 2, rule_type: 'compound', rule_config: onlyB,
+    compartment_count: 1, compartment_capacity: 18,
+  };
+  const putSettings = () => request('PUT', `/locations/${resize.id}`, settings);
+  const snapshot = async () => ({
+    location: await db.get('SELECT * FROM locations WHERE id = ?', [resize.id]),
+    compartments: await db.all('SELECT * FROM compartments WHERE location_id = ? ORDER BY idx', [resize.id]),
+    filters: await db.all('SELECT * FROM compartment_assignments WHERE compartment_id = ?', [removed]),
+    entries: await db.all('SELECT * FROM collection ORDER BY id'),
+  });
+  const original = await snapshot();
+  await db.run(`CREATE TRIGGER reject_shrink AFTER DELETE ON compartments WHEN OLD.id = ${removed}
+    BEGIN SELECT RAISE(ABORT, 'injected last compartment failure'); END`);
+  assert.strictEqual((await putSettings()).status, 500);
+  assert.deepStrictEqual(await snapshot(), original, 'late failure rolls back settings, capacities, assignments, evictions and placements');
+  await db.run('DROP TRIGGER reject_shrink');
+  const resized = await putSettings();
+  assert.strictEqual(resized.status, 200);
+  assert.strictEqual(resized.body.evicted, 1, 'evicted reports rule rejects, not cards on deleted pages');
+  const saved = await snapshot();
+  assert.strictEqual(saved.location.name, settings.name);
+  assert.deepStrictEqual(saved.compartments, [{ ...original.compartments[0], capacity: 18 }]);
+  assert.deepStrictEqual(saved.filters, []);
+  assert.deepStrictEqual(saved.entries, original.entries.map(row => [filtered, displaced].includes(row.id)
+    ? { ...row, location_id: null, compartment_id: null, position: 0 } : row));
 
   const beforeTransfer = await db.all('SELECT * FROM collection ORDER BY id');
   for (const value of ['arena', 'wishlist', 'graveyard']) {

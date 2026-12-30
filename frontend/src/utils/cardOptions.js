@@ -5,15 +5,12 @@ import foilTreatments from '../../../shared/foilTreatments.json';
 
 export const CONDITIONS = ['Near Mint', 'Lightly Played', 'Moderately Played', 'Heavily Played', 'Damaged'];
 export const MTG_FORMATS = ['Commander / EDH', 'Standard', 'Modern', 'Pioneer', 'Legacy', 'Vintage', 'Pauper', 'Alchemy', 'Historic', 'Explorer', 'Timeless', 'Brawl', 'Casual'];
-export const defaultDeckSize = format => /commander|edh|brawl/i.test(format) ? 100 : 60;
+export const isCommanderFormat = format => /commander|edh|brawl/i.test(format);
+export const defaultDeckSize = format => isCommanderFormat(format) ? 100 : 60;
 export { getLanguageNamesForGame } from './languages';
 
 export const BASE_PRINTINGS = [{ value: 'Normal', label: 'Nonfoil' }, { value: 'Holofoil', label: 'Foil' }];
-const PRINTINGS = [...BASE_PRINTINGS, ...Object.entries(foilTreatments).filter(([key]) => key !== 'traditional').map(([key, label]) => ({ value: `foil:${key}`, label })).sort((a, b) => a.label.localeCompare(b.label))];
-
-export function getPrintings() {
-  return PRINTINGS;
-}
+export const PRINTINGS = [...BASE_PRINTINGS, ...Object.entries(foilTreatments).filter(([key]) => key !== 'traditional').map(([key, label]) => ({ value: `foil:${key}`, label })).sort((a, b) => a.label.localeCompare(b.label))];
 
 export function decodePrinting(value) {
   return value?.startsWith('foil:')

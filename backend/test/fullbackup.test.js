@@ -244,6 +244,30 @@ async function testFullBackup() {
       assert.deepStrictEqual(await Promise.all(backupTables.map(table => db.all(`SELECT * FROM ${table}`))),
         beforeInvalidSleeves, 'ambiguous source identities cannot replace stored data');
     }
+    const paired = structuredClone(res.body);
+    paired.card_cache[0].supertype = 'Token';
+    paired.card_cache.push({ id: 'reverse', name: 'Reverse', game: 'mtg', supertype: 'Token' });
+    paired.collection[0].reverse_card_id = 'reverse';
+    const otherDeckId = paired.decks[1].id;
+    Object.assign(paired.decks[1], { inventory_type: 'collection', checked_out: 1 });
+    paired.deck_cards.push({ deck_id: otherDeckId, card_id: 'reverse', quantity: 1 });
+    paired.deck_card_allocations.push({ deck_id: otherDeckId, card_id: 'reverse', entry_id: paired.collection[0].id, quantity: 1 });
+
+    const excessDemand = structuredClone(res.body);
+    excessDemand.deck_cards[0].quantity = 1;
+    excessDemand.deck_card_allocations.push({ ...excessDemand.deck_card_allocations[0], entry_id: -42 });
+    const returned = structuredClone(res.body);
+    returned.decks[0].checked_out = 0;
+    const nonPhysical = structuredClone(res.body);
+    Object.assign(nonPhysical.collection[0], { list_type: 'arena', location_id: null, compartment_id: null });
+    for (const invalid of [paired, excessDemand, returned, nonPhysical]) {
+      invalidRes.statusCode = 200;
+      await importBackup({ body: { format: 'backup', data: invalid }, user: { id: 1 } }, invalidRes);
+      assert.strictEqual(invalidRes.statusCode, 400);
+      assert.match(invalidRes.body.message, /Invalid backup deck sources/);
+      assert.deepStrictEqual(await Promise.all(backupTables.map(table => db.all(`SELECT * FROM ${table}`))),
+        beforeInvalidSleeves, 'impossible reservations cannot replace account data');
+    }
     for (const quantity of [0, -1, 0.5, '2', null, true, 2147483648]) {
       const invalid = structuredClone(res.body);
       invalid.deck_card_allocations = [{
@@ -289,8 +313,18 @@ async function testFullBackup() {
       assert.deepStrictEqual(await db.all('SELECT * FROM decks WHERE user_id = 1 ORDER BY id'), beforeInvalidRecord);
     }
 
+    const archived = structuredClone(res.body);
+    Object.assign(archived.collection[0], { list_type: 'graveyard', location_id: null, compartment_id: null });
+    archived.deck_card_allocations.push({ ...archived.deck_card_allocations[0], entry_id: 42 });
+    await importBackup({ body: { format: 'backup', data: archived }, user: { id: 1 } }, restoreRes);
+    assert.strictEqual(restoreRes.statusCode, 200);
+    const archivedEntry = await db.get("SELECT id FROM collection WHERE user_id = 1 AND list_type = 'graveyard'");
+    assert.deepStrictEqual(await db.all('SELECT entry_id FROM deck_card_allocations ORDER BY entry_id'),
+      [{ entry_id: -42 }, { entry_id: archivedEntry.id }], 'archive and deleted-copy reservations survive restore');
+
     // Backups made before commander support remain valid.
     delete res.body.decks[0].commander_card_id;
+    delete res.body.deck_card_allocations;
     delete res.body.card_cache[0].printing_treatments;
     delete res.body.card_cache[0].produced_mana;
     for (const location of res.body.locations) {
@@ -304,6 +338,8 @@ async function testFullBackup() {
       '["R","W"]', 'older backups do not erase known mana production');
     assert.strictEqual(restoreRes.statusCode, 200);
     assert.strictEqual((await db.get(`SELECT commander_card_id FROM decks WHERE user_id = 1`)).commander_card_id, null);
+    assert.deepStrictEqual(await db.all('SELECT quantity FROM deck_card_allocations'), [{ quantity: 1 }],
+      'legacy backups freeze only available copies');
     assert.ok((await db.all('SELECT inventory_type FROM locations WHERE user_id = 1')).every(row => row.inventory_type === 'collection'));
     assert.ok((await db.all('SELECT sleeved FROM locations WHERE user_id = 1')).every(row => row.sleeved === 0));
 

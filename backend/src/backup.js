@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('crypto');
 const db = require('./db');
 
 // VACUUM INTO writes a consistent snapshot of the live DB (incl. WAL) to a new
@@ -7,7 +8,11 @@ const db = require('./db');
 
 const BACKUP_DIR = path.join(path.dirname(db.dbPath), 'backups');
 const DB_STEM = path.basename(db.dbPath, '.db');
-const KEEP_LAST = parseInt(process.env.BACKUP_KEEP_LAST, 10) || 10;
+
+function retention() {
+  const count = Number(process.env.BACKUP_KEEP_LAST);
+  return Number.isSafeInteger(count) && count > 0 ? count : 10;
+}
 
 // A previous database name is valid for recovery, never for automatic retention.
 function backupInfo(file, stem) {
@@ -27,22 +32,30 @@ function listBackups(stem) {
   return fs.readdirSync(BACKUP_DIR)
     .map(file => backupInfo(file, stem))
     .filter(Boolean)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.file.localeCompare(a.file));
 }
 
-// Create a snapshot, prune to the newest KEEP_LAST. Returns the new file's meta.
 async function createBackup() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const dest = path.join(BACKUP_DIR, `${DB_STEM}.${stamp}.bak`);
-  await db.run(`VACUUM INTO ?`, [dest]);
-
-  for (const b of listBackups(DB_STEM).slice(KEEP_LAST)) {
+  // Only completed snapshots count toward scheduling, downloads and retention.
+  const staging = path.join(BACKUP_DIR, `${DB_STEM}.${randomUUID()}.tmp`);
+  let file;
+  try {
+    await db.run('VACUUM INTO ?', [staging]);
+    let time = Date.now();
+    do {
+      const stamp = new Date(time++).toISOString().replace(/[:.]/g, '-');
+      file = `${DB_STEM}.${stamp}.bak`;
+    } while (fs.existsSync(path.join(BACKUP_DIR, file)));
+    fs.renameSync(staging, path.join(BACKUP_DIR, file));
+  } catch (error) {
+    fs.rmSync(staging, { force: true });
+    throw error;
+  }
+  for (const b of listBackups(DB_STEM).filter(b => b.file !== file).slice(retention() - 1)) {
     fs.unlinkSync(path.join(BACKUP_DIR, b.file));
   }
-
-  const st = fs.statSync(dest);
-  return { file: path.basename(dest), size: st.size, created_at: st.mtime.toISOString() };
+  return backupInfo(file);
 }
 
 // Snapshot unless the newest backup is younger than `hours`. Judged from the files
@@ -63,7 +76,7 @@ function startAutoBackup() {
     console.log('Auto-backup disabled (BACKUP_INTERVAL_HOURS=0).');
     return null;
   }
-  console.log(`Auto-backup enabled: every ${hours}h, keeping newest ${KEEP_LAST}.`);
+  console.log(`Auto-backup enabled: every ${hours}h, keeping newest ${retention()}.`);
   // Hourly tick (sooner for sub-hour intervals): a long interval would overflow
   // the 32-bit timer, and one counted from boot never fires on daily restarts.
   return setInterval(async () => {

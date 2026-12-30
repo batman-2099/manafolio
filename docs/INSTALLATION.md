@@ -117,7 +117,7 @@ For source or downloaded-server installations, copy `.env.example` to `backend/.
 | `SSL_CERT_PATH` / `SSL_KEY_PATH` | Trusted TLS certificate and key. |
 | `ALLOW_REGISTRATION` | `true` enables public self-registration. |
 | `CV_MODEL_DIR` | Persistent scan models and catalogs. |
-| `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP_LAST` | Automatic SQLite snapshot schedule and retention. |
+| `BACKUP_INTERVAL_HOURS` / `BACKUP_KEEP_LAST` | Automatic SQLite snapshot interval in hours (default 24; 0 disables scheduling) and number of completed snapshots to retain (positive integer, default 10). |
 | `BACKUP_RESTORE_LIMIT_MB` | Complete account restore request limit in MiB (1–512; default 64). The whole file is parsed in memory. Allow headroom for concurrent requests and set the reverse proxy upload limit accordingly. |
 | `OLLAMA_BASE_URL` | Default Ollama service address; users may choose their own. |
 

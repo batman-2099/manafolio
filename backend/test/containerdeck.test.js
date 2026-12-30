@@ -106,6 +106,12 @@ async function testContainerDeck() {
     assert.strictEqual((await request({ location_id: 999999, name: 'Absent' })).statusCode, 404);
     assert.deepStrictEqual(await snapshot(), afterCreate, 'rejected requests must leave no partial deck');
 
+    await add('printing-c', 2147483647, { location: empty });
+    await add('printing-c', 1, { location: empty });
+    assert.strictEqual((await request({ location_id: empty, name: 'Overflow' })).statusCode, 400);
+    assert.strictEqual(await db.get("SELECT id FROM decks WHERE name = 'Overflow'"), undefined);
+    await db.run("DELETE FROM collection WHERE location_id = ? AND card_id = 'printing-c'", [empty]);
+
     // Fail after at least one card insert, proving both the parent and earlier card roll back.
     await db.run(`CREATE TRIGGER fail_container_deck_card BEFORE INSERT ON deck_cards
       WHEN (SELECT COUNT(*) FROM deck_cards WHERE deck_id = NEW.deck_id) > 0

@@ -14,7 +14,6 @@ if (process.type === 'renderer') {
   const os = require('node:os');
   const http = require('node:http');
   const { spawn } = require('node:child_process');
-  const { createInterface } = require('node:readline');
 
   process.umask(0o077);
   app.setName('Manafolio');
@@ -92,11 +91,9 @@ if (process.type === 'renderer') {
       app.exit(failed ? 1 : 0);
     });
     waitForShutdown();
-    if (isWindows) {
-      if (server.connected) server.send({ type: 'shutdown' }, error => {
-        if (error) record(`Could not request server shutdown: ${error.message}\n`);
-      });
-    } else server.kill('SIGTERM');
+    if (server.connected) server.send({ type: 'shutdown' }, error => {
+      if (error) record(`Could not request server shutdown: ${error.message}\n`);
+    });
   }
 
   app.on('before-quit', async event => {
@@ -298,7 +295,7 @@ if (process.type === 'renderer') {
         server = spawn(path.resolve(app.getAppPath(), `../../../manafolio-server${isWindows ? '.exe' : ''}`), [], {
           cwd: dataDirectory, windowsHide: true,
           env: { ...process.env, [isWindows ? 'MANAFOLIO_WINDOWS_APP' : 'MANAFOLIO_LINUX_APP']: '1' },
-          stdio: isWindows ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+          stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         });
         server.stdout.on('data', record);
         server.stderr.on('data', record);
@@ -306,22 +303,12 @@ if (process.type === 'renderer') {
         server.on('exit', (code, signal) => {
           if (!stopping) void fail(`The local server stopped (${signal || code}). Check desktop.log before reopening Manafolio.`);
         });
-        if (isWindows) {
-          server.on('message', message => {
-            if (origin || stopping || failed || message?.type !== 'listening' ||
-                !Number.isInteger(message.port) || message.port < 1 || message.port > 65535) return;
-            origin = `http://localhost:${message.port}`;
-            waitForHealth();
-          });
-        } else {
-          createInterface({ input: server.stdout }).on('line', line => {
-            if (origin || stopping || failed) return;
-            const match = /^MANAFOLIO_READY:(\d+)$/.exec(line);
-            if (!match || Number(match[1]) < 1 || Number(match[1]) > 65535) return;
-            origin = `http://localhost:${Number(match[1])}`;
-            waitForHealth();
-          });
-        }
+        server.on('message', message => {
+          if (origin || stopping || failed || message?.type !== 'listening' ||
+              !Number.isInteger(message.port) || message.port < 1 || message.port > 65535) return;
+          origin = `http://localhost:${message.port}`;
+          waitForHealth();
+        });
       });
     }
   } catch (error) { void fail(`Could not initialize private desktop storage: ${error.message}`); }

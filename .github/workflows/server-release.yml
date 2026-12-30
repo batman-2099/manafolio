@@ -165,40 +165,11 @@ jobs:
             Write-Host "$name $((Get-Item $source).VersionInfo.FileVersion)"
           }
 
-      # Boot the assembled tree for real. A packaged binary that cannot start is
-      # invisible to every other test in this repo — they all run from source,
-      # where ../../../shared resolves and node_modules is hoisted differently.
-      #
-      # Runs against a COPY: starting the server creates a database (with a
-      # generated admin user) and a log beside the exe, and on Windows it holds
-      # those files open. Testing the tree we are about to ship would both
-      # package that database and break the archive step on a locked file.
+      # Archive mode writes its database inside the tree. Never ship smoke data.
       - name: Smoke test the packaged binary
         run: |
           cp -r build/manafolio-server build/smoketest
-          cd build/smoketest
-          ./${{ matrix.exe }} > boot.log 2>&1 &
-          SRV=$!
-          ok=0
-          for i in $(seq 1 60); do
-            if curl -fsS http://localhost:3001/api/health > /dev/null 2>&1; then
-              echo "Server answered /api/health."
-              ok=1
-              break
-            fi
-            # Died on startup — exactly the failure this step exists to catch.
-            if ! kill -0 "$SRV" 2>/dev/null; then
-              echo "::error::Packaged server exited before serving a request."
-              break
-            fi
-            sleep 2
-          done
-          [ "$ok" = 1 ] || echo "::error::Packaged server never answered /api/health."
-          echo '--- server output ---'
-          cat boot.log || true
-          kill "$SRV" 2>/dev/null || true
-          wait "$SRV" 2>/dev/null || true
-          [ "$ok" = 1 ]
+          node backend/scripts/smoke-package.js ./build/smoketest/${{ matrix.exe }} --archive
 
       - name: Write README
         run: |

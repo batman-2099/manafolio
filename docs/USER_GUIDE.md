@@ -494,7 +494,9 @@ For a purchase containing several cards, the price splitter offers **Total paid*
 
 Both methods account for the number of copies in each entry. Entry shares are allocated in cents, then divided by their quantities; a per-copy cost can retain fractions of a cent so the full purchase total stays correct without splitting entries or changing reservations.
 
-**Warning:** bulk changes affect all selected entries. **Delete** is permanent and asks for confirmation. Inventory-transfer buttons change ownership classification; they do not duplicate cards. Return checked-out copies before archiving them.
+When **Add to Deck** adds only part of your selection, the skipped entries stay selected. Review the message before retrying. Entries already added are no longer selected.
+
+**Warning:** bulk changes affect all selected entries. **Delete** is permanent and asks for confirmation. Return checked-out copies before deleting or archiving them. If any selected entry is reserved, the entire deletion is rejected. Inventory-transfer buttons change ownership classification; they do not duplicate cards.
 
 ### Export exactly the current view
 
@@ -691,7 +693,7 @@ To apply the container card view's selected order physically, choose the order (
 - A row/page's **Lock** makes filing skip that compartment. A whole-container lock skips all rows/pages, including individually unlocked ones.
 - A lock is an organization safeguard, not a privacy setting.
 
-If saving **Container Settings** fails, the dialog retains your draft and displays the error. Some earlier requests may already have succeeded. Check the container and retry the same draft; the app reloads the current pages/rows before applying it again.
+**Container Settings** saves the layout, rules and any resulting card moves together. If the server rejects the save, nothing changes and the dialog keeps your draft. If the connection drops, check the container before retrying: the server may have completed the save.
 
 Deleting a container is not the same as deleting its cards: **Delete Container** returns its contents to Unsorted. In Graveyard, those contents remain archived. Read every delete confirmation before accepting it.
 

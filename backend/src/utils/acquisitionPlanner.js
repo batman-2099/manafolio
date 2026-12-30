@@ -5,11 +5,21 @@ const { planCardSources } = require('./collectionHelpers');
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const cardKey = (card, preference) => preference === 'any' && card.name?.trim() ? `name:${card.name}` : `id:${card.card_id}`;
 
+function planningEntry(entry, preference) {
+  return {
+    entry_id: entry.entry_id, game: entry.game, quantity: entry.quantity,
+    card_id: cardKey(entry, preference),
+    reverse_card_id: entry.reverse_card_id
+      ? cardKey({ card_id: entry.reverse_card_id, name: entry.reverse_name }, preference) : null,
+  };
+}
+
 async function acquisitionDeckNeeds(userId) {
   const required = await db.all(`SELECT d.id AS deck_id, d.inventory_type, dc.card_id, cc.name, dc.quantity
     FROM decks d JOIN deck_cards dc ON dc.deck_id = d.id JOIN card_cache cc ON cc.id = dc.card_id
     WHERE d.user_id = ? AND d.game = 'mtg' AND cc.game = 'mtg'
       AND d.inventory_type IN ('collection', 'arena') AND dc.quantity > 0`, [userId]);
+  if (!required.length) return new Map();
   const entries = await db.all(`SELECT c.id AS entry_id, c.card_id, c.reverse_card_id, cc.name,
     rc.name AS reverse_name, c.list_type, c.quantity, c.game
     FROM collection c JOIN card_cache cc ON cc.id = c.card_id
@@ -17,35 +27,41 @@ async function acquisitionDeckNeeds(userId) {
     WHERE c.user_id = ? AND c.game = 'mtg' AND cc.game = 'mtg' AND c.quantity > 0
       AND c.list_type IN ('collection', 'arena') AND COALESCE(c.missing, 0) = 0`, [userId]);
   const needs = new Map();
-  for (const preference of ['exact', 'any']) {
-    const owned = new Map();
-    for (const entry of entries) {
-      const key = `${entry.list_type}:${cardKey(entry, preference)}`;
-      owned.set(key, (owned.get(key) || 0) + entry.quantity);
-    }
-    const decks = new Map();
-    for (const card of required) {
-      if (!decks.has(card.deck_id)) decks.set(card.deck_id, new Map());
-      const cards = decks.get(card.deck_id);
-      const key = `${card.inventory_type}:${cardKey(card, preference)}`;
-      cards.set(key, (cards.get(key) || 0) + card.quantity);
-    }
-    for (const [id, cards] of decks) {
-      if (!needs.has(id)) needs.set(id, { exact: 0, any: 0 });
-      const inventory = required.find(card => card.deck_id === id).inventory_type;
-      const candidates = entries.filter(entry => entry.list_type === inventory);
-      if (candidates.some(entry => entry.reverse_card_id)) {
-        const requests = [...cards].map(([card_id, quantity]) => ({ card_id, quantity }));
-        const plans = planCardSources(candidates.map(entry => ({
-          ...entry,
-          card_id: `${inventory}:${cardKey(entry, preference)}`,
-          reverse_card_id: entry.reverse_card_id
-            ? `${inventory}:${cardKey({ card_id: entry.reverse_card_id, name: entry.reverse_name }, preference)}` : null,
-        })), requests, 'mtg');
-        needs.get(id)[preference] = requests.reduce((sum, card, index) =>
-          sum + card.quantity - [...plans[index].values()].reduce((total, quantity) => total + quantity, 0), 0);
+  const inventories = Map.groupBy(entries, entry => entry.list_type);
+  for (const [inventory, rows] of Map.groupBy(required, card => card.inventory_type)) {
+    const decks = Map.groupBy(rows, card => card.deck_id);
+    const copies = inventories.get(inventory) || [];
+    const paired = copies.some(entry => entry.reverse_card_id);
+    for (const id of decks.keys()) needs.set(id, { exact: 0, any: 0 });
+    for (const preference of ['exact', 'any']) {
+      const candidates = [];
+      const owned = new Map();
+      if (paired) {
+        const wanted = new Set(rows.map(card => cardKey(card, preference)));
+        for (const copy of copies) {
+          const entry = planningEntry(copy, preference);
+          if (wanted.has(entry.card_id) || wanted.has(entry.reverse_card_id)) candidates.push(entry);
+        }
       } else {
-        for (const [key, quantity] of cards) needs.get(id)[preference] += Math.max(0, quantity - (owned.get(key) || 0));
+        for (const entry of copies) {
+          const key = cardKey(entry, preference);
+          owned.set(key, (owned.get(key) || 0) + entry.quantity);
+        }
+      }
+      for (const [id, cards] of decks) {
+        const demand = new Map();
+        for (const card of cards) {
+          const key = cardKey(card, preference);
+          demand.set(key, (demand.get(key) || 0) + card.quantity);
+        }
+        if (paired) {
+          const requests = [...demand].map(([card_id, quantity]) => ({ card_id, quantity }));
+          const plans = planCardSources(candidates, requests, 'mtg');
+          needs.get(id)[preference] = requests.reduce((sum, card, index) =>
+            sum + card.quantity - [...plans[index].values()].reduce((total, quantity) => total + quantity, 0), 0);
+        } else {
+          for (const [key, quantity] of demand) needs.get(id)[preference] += Math.max(0, quantity - (owned.get(key) || 0));
+        }
       }
     }
   }
@@ -93,10 +109,7 @@ async function acquisitionPlan(userId, body) {
   if (entries.some(entry => entry.reverse_card_id)) {
     const requests = [...groups].map(([card_id, card]) => ({ card_id, quantity: card.required }));
     for (const listType of [inventory, 'wishlist']) {
-      const candidates = entries.filter(entry => entry.list_type === listType).map(entry => ({
-        ...entry, card_id: key(entry),
-        reverse_card_id: entry.reverse_card_id ? key({ card_id: entry.reverse_card_id, name: entry.reverse_name }) : null,
-      }));
+      const candidates = entries.filter(entry => entry.list_type === listType).map(entry => planningEntry(entry, preference));
       const plans = planCardSources(candidates, requests, 'mtg');
       requests.forEach((request, index) => {
         const row = groups.get(request.card_id);

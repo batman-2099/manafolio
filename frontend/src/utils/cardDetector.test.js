@@ -36,6 +36,11 @@ test('detection transfers fresh pixels without copying and skips frames while pe
     assert.equal(requestDetect(canvas, () => {}), true);
     assert.equal(frames[1].byteLength, 0, 'the second fresh buffer is transferred too');
     assert.deepEqual([...new Uint8ClampedArray(worker.frame.buf)], [2, 2, 3, 255]);
+    worker.onmessage({ data: { seq: worker.frame.seq, detected: false } });
+    worker.postMessage = () => { throw new Error('transfer failed'); };
+    assert.throws(() => requestDetect(canvas, () => {}), /transfer failed/);
+    delete worker.postMessage;
+    assert.equal(requestDetect(canvas, () => {}), true, 'a failed transfer must not block later frames');
   } finally {
     stopDetect();
     if (original) Object.defineProperty(globalThis, 'Worker', original);

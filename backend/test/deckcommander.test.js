@@ -132,6 +132,26 @@ async function testCommander() {
     assert.strictEqual((await request('put', '/:id', copy, { name: 'Commander', format: 'Commander' })).statusCode, 200);
     assert.strictEqual(await commander(copy), null, 'switching back must not resurrect a stale designation');
     assert.strictEqual((await request('put', '/:id/commander', copy, { card_id: 'first' })).statusCode, 200);
+    for (const quantity of [0.5, '0.5', '1x', '1e2', [1], true, null, -1]) {
+      assert.strictEqual((await request('post', '/:id/cards', copy, { card_id: 'first', quantity })).statusCode, 400);
+    }
+    assert.strictEqual(await commander(copy), 'first', 'invalid quantities cannot clear a commander');
+
+    await db.run("UPDATE card_cache SET price_trend = 2 WHERE id = 'first'");
+    await db.run(`CREATE TRIGGER fail_price BEFORE INSERT ON price_history
+      BEGIN SELECT RAISE(ABORT, 'price failure'); END`);
+    const log = console.error;
+    let logged;
+    try {
+      console.error = error => { logged = error; };
+      assert.strictEqual((await request('post', '/:id/cards', copy, { card_id: 'first', quantity: 0 })).statusCode, 500);
+      assert.match(logged.message, /price failure/);
+    } finally {
+      console.error = log;
+      await db.run('DROP TRIGGER fail_price');
+    }
+    assert.strictEqual(await commander(copy), 'first', 'price failure rolls back commander removal');
+    assert.strictEqual((await db.get("SELECT quantity FROM deck_cards WHERE deck_id = ? AND card_id = 'first'", [copy])).quantity, 1);
     assert.strictEqual((await request('post', '/:id/cards', copy, { card_id: 'first', quantity: 0 })).statusCode, 200);
     assert.strictEqual(await commander(copy), null);
     assert.strictEqual((await request('put', '/:id/commander', copy, { card_id: 'first' })).statusCode, 400);

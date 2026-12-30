@@ -43,7 +43,8 @@ process.on('unhandledRejection', fatal);
 try {
   const appBackend = path.join(path.dirname(process.execPath), 'app', 'backend');
   const req = createRequire(path.join(appBackend, 'launch-anchor.js'));
-  if (process.env.APPIMAGE || process.env.MANAFOLIO_MAC_APP === '1' || process.env.MANAFOLIO_LINUX_APP === '1' || process.env.MANAFOLIO_WINDOWS_APP === '1') {
+  // APPIMAGE can be inherited from an unrelated application launching the archive.
+  if (process.env.MANAFOLIO_MAC_APP === '1' || process.env.MANAFOLIO_LINUX_APP === '1' || process.env.MANAFOLIO_WINDOWS_APP === '1') {
     const fs = require('node:fs');
     const home = require('node:os').homedir();
     const dataDir = process.env.MANAFOLIO_MAC_APP === '1'

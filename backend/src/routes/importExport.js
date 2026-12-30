@@ -9,6 +9,7 @@ const { resolveCardPrice } = require('../utils/priceHelpers');
 const { isBinderType } = require('../utils/compartmentSort');
 const { assertStorageInventory, checkedOutSources, freezeSources, moveContainerCopies, assertMoveCount } = require('../utils/collectionHelpers');
 const { normalizeCardBack } = require('../utils/cardBack');
+const { isCommanderFormat, validDeckQuantity } = require('../utils/deckRules');
 const { normalizeUploadedImage } = require('../utils/uploadedImage');
 const storageUnitTypes = require('../../../shared/storageUnitTypes.json');
 const { assertTokenPair, validateReverseCard } = require('../utils/tokenPairing');
@@ -125,7 +126,7 @@ async function parseCompleteBackup(data) {
     throw new Error('Invalid backup foil treatment');
   }
   if (backup.collection.some(card => !Number.isSafeInteger(card.quantity) || card.quantity < 1)
-      || backup.deck_cards.some(card => !card || (card.quantity !== 0 && !validImportQuantity(card.quantity)))) {
+      || backup.deck_cards.some(card => !card || !validDeckQuantity(card.quantity, 0))) {
     throw new Error('Invalid backup quantities');
   }
   const trades = backup.completed_trades ?? [];
@@ -213,9 +214,10 @@ async function parseCompleteBackup(data) {
         || !Array.isArray(snapshot.cards)
         || new Set(snapshot.cards.map(card => card?.card_id)).size !== snapshot.cards.length
         || snapshot.cards.some(card => !card || !cachedCards.has(card.card_id)
+          // A corrected legacy deck can have an oversized baseline. Applying it still goes through the editor.
           || !Number.isSafeInteger(card.quantity) || card.quantity < 1
           || !validPreference(card, snapshot.inventory_type))
-        || (snapshot.commander_card_id !== null && (!/commander|edh|brawl/i.test(snapshot.format)
+        || (snapshot.commander_card_id !== null && (!isCommanderFormat(snapshot.format)
           || !snapshot.cards.some(card => card.card_id === snapshot.commander_card_id)))) {
       throw new Error('Invalid backup deck history');
     }
@@ -227,19 +229,37 @@ async function parseCompleteBackup(data) {
     if (!deck || !cachedCards.has(card.card_id)) throw new Error('Invalid backup references');
     if (!validPreference(card, deck.inventory_type ?? 'collection')) throw new Error('Invalid backup deck sources');
     if (!deckCards.has(deck.id)) deckCards.set(deck.id, new Map());
-    deckCards.get(deck.id).set(card.card_id, card.quantity);
+    const cards = deckCards.get(deck.id);
+    if (cards.has(card.card_id)) throw new Error('Invalid backup deck cards');
+    cards.set(card.card_id, { quantity: card.quantity, reserved: 0 });
   }
   const allocations = backup.deck_card_allocations ?? [];
   if (!Array.isArray(allocations)) throw new Error('Invalid backup deck sources');
+  const reservedByEntry = new Map();
   for (const source of allocations) {
-    const entry = entries.get(source?.entry_id);
-    if (!source || !Number.isSafeInteger(source.entry_id) || source.entry_id === 0
-        || !validImportQuantity(source.quantity)
-        || (decks.get(source.deck_id)?.inventory_type ?? 'collection') !== 'collection'
-        || !deckCards.get(source.deck_id)?.has(source.card_id)
-        || (entry && source.card_id !== entry.card_id && source.card_id !== entry.reverse_card_id)) {
+    const deck = decks.get(source?.deck_id);
+    const card = deckCards.get(source?.deck_id)?.get(source.card_id);
+    if (!card || deck.checked_out !== 1 || (deck.inventory_type ?? 'collection') !== 'collection'
+        || !Number.isSafeInteger(source.entry_id) || source.entry_id === 0
+        || !validDeckQuantity(source.quantity) || card.reserved + source.quantity > card.quantity) {
       throw new Error('Invalid backup deck sources');
     }
+    // Deleted entries become tombstones, but still count against this card's demand.
+    const entry = entries.get(source.entry_id);
+    const entryId = entry ? entry.id : -Math.abs(source.entry_id);
+    card.sources ??= new Set();
+    if (card.sources.has(entryId)) throw new Error('Invalid backup deck sources');
+    card.sources.add(entryId);
+    card.reserved += source.quantity;
+    if (!entry) continue;
+    // Archived copies retain their return location. Both faces share one physical stock.
+    const reserved = (reservedByEntry.get(entry.id) || 0) + source.quantity;
+    if (!['collection', 'graveyard'].includes(entry.list_type ?? 'collection')
+        || (source.card_id !== entry.card_id && source.card_id !== entry.reverse_card_id)
+        || reserved > entry.quantity) {
+      throw new Error('Invalid backup deck sources');
+    }
+    reservedByEntry.set(entry.id, reserved);
   }
   if (backup.card_cache.some(card => !card.id || !card.name)
     || backup.locations.some(location => !location.name || !location.type || !['collection', 'graveyard'].includes(location.inventory_type ?? 'collection'))
@@ -248,8 +268,8 @@ async function parseCompleteBackup(data) {
     || backup.decks.some(deck => deck.commander_card_id != null && (
       typeof deck.commander_card_id !== 'string'
       || deck.game !== 'mtg'
-      || !/commander|edh|brawl/i.test(deck.format)
-      || !deckCards.get(deck.id)?.get(deck.commander_card_id)
+      || !isCommanderFormat(deck.format)
+      || !deckCards.get(deck.id)?.get(deck.commander_card_id)?.quantity
     ))
   ) {
     throw new Error('Invalid backup references');

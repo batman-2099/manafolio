@@ -154,6 +154,7 @@ export async function runMountedSessionRegressions() {
     if (path === '/api/ai-decks/preferences') return response({ provider: 'chatgpt' });
     if (path === '/api/ai-decks/account') return response({ connected: false });
     if (path === '/api/auth/config') return response({});
+    if (path === '/api/auth/login') return response({ token: 'session-A', user: users.A });
     if (path === '/api/card-art/index') return response({ ids: [] });
     if (path === '/api/stats') return response({}, 503);
     if (['/api/sets', '/api/locations', '/api/decks', '/api/stats/history'].includes(path)) return response([]);
@@ -182,6 +183,17 @@ export async function runMountedSessionRegressions() {
   try {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     localStorage.setItem('manafolio_ui_lang', 'en');
+    const { default: Login } = await import('../components/Login');
+    let finishLogin;
+    const completing = new Promise(resolve => { finishLogin = resolve; });
+    await act(async () => root.render(<I18nProvider><Login onLoginSuccess={() => completing} /></I18nProvider>));
+    await change(host.querySelector('[name="username"]'), 'sample');
+    await change(host.querySelector('[name="password"]'), 'sample-password');
+    const submit = host.querySelector('button[type="submit"]');
+    await click(submit);
+    assert(submit.disabled, 'login remains pending while the session is prepared');
+    await act(async () => finishLogin());
+    assert(!submit.disabled, 'session preparation releases the login control');
     await replace('A');
     const { default: App } = await import('../App');
     // Preload lazy views; still mount and exercise the real App and its real children.

@@ -76,11 +76,12 @@ async function models(_userId, { signal, baseUrl } = {}) {
 }
 
 async function account(userId, options) {
-  await models(userId, options);
+  const available = await models(userId, options);
+  options?.modelLists?.set(options.baseUrl, available);
   return { connected: true };
 }
 
-async function suggest(userId, prompt, outputSchema, { model, reasoning_effort, signal, baseUrl, images = [] } = {}, onProgress) {
+async function suggest(userId, prompt, outputSchema, { model, reasoning_effort, signal, baseUrl, images = [], modelLists } = {}, onProgress) {
   if (typeof prompt !== 'string' || !prompt.trim()) throw failure(400, 'A recommendation request is required.');
   if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) throw failure(413, 'The owned inventory is too large for one AI request. No cards were sent.');
   if (!outputSchema || outputSchema.type !== 'object' || outputSchema.additionalProperties !== false) {
@@ -94,7 +95,7 @@ async function suggest(userId, prompt, outputSchema, { model, reasoning_effort, 
     try { onProgress(event); } catch (_) { /* A disconnected observer cannot fail a turn. */ }
   };
   progress({ stage: 'connecting' });
-  const available = await models(userId, { signal, baseUrl });
+  const available = modelLists?.get(baseUrl) ?? await models(userId, { signal, baseUrl });
   if (!available.models.some(item => item.id === model)) {
     throw failure(400, 'The selected Ollama model is unavailable. Refresh the model list in Settings and try again.');
   }

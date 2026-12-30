@@ -395,20 +395,19 @@ app.use((err, req, res, next) => {
 // Start Express Server
 let httpsServer;
 const httpServer = app.listen(PORT, '0.0.0.0', () => {
+  const { port } = httpServer.address();
   console.log(`=========================================`);
-  console.log(`Manafolio Server running on port ${PORT}`);
-  console.log(`Access local: http://localhost:${PORT}`);
+  console.log(`Manafolio Server running on port ${port}`);
+  console.log(`Access local: http://localhost:${port}`);
   console.log(`=========================================`);
   // Camera scanning needs a secure context, so a LAN/Docker install serves TLS
   // too when HTTPS_PORT is set. Certificates live beside the database.
   httpsServer = startHttps(app, path.join(path.dirname(db.dbPath), 'ssl'));
-  if (process.connected) process.send({ type: 'listening', port: httpServer.address().port });
-  if (process.env.MANAFOLIO_MAC_APP === '1' || process.env.MANAFOLIO_LINUX_APP === '1') {
-    console.log(`MANAFOLIO_READY:${httpServer.address().port}`);
-  }
+  if (process.connected) process.send({ type: 'listening', port });
+  if (process.env.MANAFOLIO_MAC_APP === '1') console.log(`MANAFOLIO_READY:${port}`);
 });
 
-// Signals and the owning Windows desktop's IPC channel share the same drain.
+// Signals and the owning Electron desktop's IPC channel share the same drain.
 let stopping = false;
 async function stopServer() {
   if (stopping) return;
@@ -440,7 +439,7 @@ async function stopServer() {
 for (const signal of process.platform === 'win32' ? ['SIGINT', 'SIGTERM'] : ['SIGINT', 'SIGTERM', 'SIGUSR2']) {
   process.on(signal, () => { void stopServer(); });
 }
-if (process.env.MANAFOLIO_WINDOWS_APP === '1' && process.send) {
+if (process.send && (process.env.MANAFOLIO_WINDOWS_APP === '1' || process.env.MANAFOLIO_LINUX_APP === '1')) {
   process.on('message', message => { if (message?.type === 'shutdown') void stopServer(); });
   process.once('disconnect', () => { void stopServer(); });
   if (!process.connected) void stopServer();
