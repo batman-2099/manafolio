@@ -1,6 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Plus, Minus, Trash2, Copy, X, ChevronLeft, Play, BarChart2, Search, LogOut, PackageCheck, LayoutGrid, List, Download, Upload, Filter, CheckCircle, AlertTriangle, Layers, Zap, Swords, SlidersHorizontal, FolderPlus, FileText, MapPin, Share2 } from 'lucide-react';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { shuffleArray } from '../utils/shuffle';
 import { displayName } from '../utils/languages';
 import { TYPE_ORDER, typeCategory, COLOR_ORDER, colorCategory } from '../utils/cardSort';
@@ -41,6 +40,50 @@ const deckCountByName = (deckCards, name) =>
 const DEFAULT_FORMAT = 'Commander / EDH';
 const deckTargetSize = deck => deck.target_size || defaultDeckSize(deck.format || DEFAULT_FORMAT);
 const printingLabel = card => `${displayName(card)}${card.set_name ? ` · ${card.set_name}` : ''}${card.number != null ? ` #${card.number}` : ''}`;
+
+function ManaCurve({ cards, onPreview }) {
+  const { t } = useT();
+  const [selected, setSelected] = useState(null);
+  const buckets = ['0', '1', '2', '3', '4', '5', '6', '7+'].map(cost => ({ cost, count: 0, cards: [] }));
+  let peak = 0;
+  for (const card of cards) {
+    if (card.cmc == null) continue;
+    const bucket = buckets[Math.min(7, Math.floor(card.cmc))];
+    if (!bucket) continue;
+    bucket.cards.push(card);
+    bucket.count += card.quantity;
+    peak = Math.max(peak, bucket.count);
+  }
+  if (!peak) return null;
+  const active = buckets[selected];
+
+  return (
+    <section className="glass-panel deck-curve" aria-labelledby="deck-curve-title">
+      <h3 id="deck-curve-title"><BarChart2 size={16} aria-hidden="true" /> {t('deck.manaCurve')}</h3>
+      <div className="deck-curve-bars">
+        {buckets.map(({ cost, count }, index) => (
+          <button key={cost} type="button" disabled={!count} aria-expanded={count > 0 && selected === index}
+            aria-label={`${t('dash.manaValue')} ${cost}: ${t('admin.userCards', { count })}`}
+            onClick={() => setSelected(selected === index ? null : index)}>
+            {count > 0 && <strong>{count}</strong>}
+            <span style={{ height: `${count / peak * 65}%` }} />
+            {cost}
+          </button>
+        ))}
+      </div>
+      {active?.count > 0 && (
+        <div className="deck-curve-cards">
+          {active.cards.map(card => (
+            <button key={card.id} type="button" className="btn btn-secondary" onClick={() => onPreview(card)}
+              title={printingLabel(card)} aria-label={`${card.quantity} × ${printingLabel(card)}: ${t('deck.previewArt')}`}>
+              {card.quantity} × {displayName(card)}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
 
 function DeckInventory({ value, onChange, checkedOut }) {
   const { t } = useT();
@@ -1373,19 +1416,6 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
     return Object.keys(counts).map(key => ({ name: key, value: counts[key] })).filter(d => d.value > 0);
   };
 
-  const getManaCurveData = () => {
-    if (!activeDeck) return [];
-    const counts = { '0': 0, '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0, '7+': 0 };
-    activeDeck.cards.forEach(c => {
-      const val = c.cmc ?? null;
-      if (val !== null) {
-        const bucket = val >= 7 ? '7+' : String(Math.floor(val));
-        if (counts[bucket] !== undefined) counts[bucket] += c.quantity;
-      }
-    });
-    return Object.keys(counts).map(cost => ({ cost, count: counts[cost] }));
-  };
-
   const getColorChartData = () => {
     if (!activeDeck) return [];
     const map = {};
@@ -1423,7 +1453,6 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
   const cardProgress = (total, target) => `${total.toLocaleString(locale)} / ${t('admin.userCards', { count: target })}`;
   const supertypeData = getSupertypeChartData();
   const colorData = getColorChartData();
-  const manaCurveData = getManaCurveData();
   const neededContainers = deckContainers(deckCardLocations);
   const unavailableCopies = Math.max(0, totalDeckCardsCount - neededContainers.reduce((sum, container) => sum + container.quantity, 0));
 
@@ -2347,24 +2376,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                   )}
                 </section>
                 {deckSummary}
-                {/* Bar Chart: Mana Cost Curve */}
-                {manaCurveData.some(d => d.count > 0) && (
-                  <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                    <h3 style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <BarChart2 size={14} style={{ color: 'var(--accent-blue)' }} /> {t('deck.manaCurve')}
-                    </h3>
-                    <div style={{ width: '100%', height: '180px' }}>
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={manaCurveData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }}>
-                          <XAxis dataKey="cost" stroke="var(--text-muted)" fontSize={10} tickLine={false} />
-                          <YAxis stroke="var(--text-muted)" fontSize={10} tickLine={false} />
-                          <Tooltip isAnimationActive={false} contentStyle={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-glass)', borderRadius: '4px', fontSize: 'var(--text-md)', color: 'var(--text-strong)' }} />
-                          <Bar isAnimationActive={false} dataKey="count" name={t('sharedDeck.cards')} fill="var(--accent-blue)" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                )}
+                <ManaCurve key={activeDeck.id} cards={activeDeck.cards} onPreview={setPreviewCard} />
                 {/* Search & Quick Add to Deck */}
                 <div className="glass-panel">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '0.5rem', flexWrap: 'wrap' }}>

@@ -143,13 +143,26 @@ export async function runUiDeckRegressions() {
     const sortCards = [
       ['slot-low', 2000, 'Page 2'], ['slot-high', 10000, 'Page 2'],
       ['slot-unknown', null, 'Page 2'], ['earlier-page', 1000, 'Page 1']
-    ].map(([id, position, page]) => {
+    ].map(([id, position, page], index) => {
       locations.push({ card_id: id, missing: 0, locations: [{ ...locations[0].locations[0], position, compartment_display: page }] });
-      return { ...card, id, name: id };
+      return { ...card, id, name: id, cmc: [0, 7, null, 9][index] };
     });
     deck.cards = [card, ...sortCards];
     await click([...host.querySelectorAll('button')].find(element => element.textContent.trim() === deck.name));
     const storedLabel = `Sample binder · Page 2 · ${en['loc.slotNumber'].replace('{n}', 7)}`;
+    const costs = host.querySelectorAll('.deck-curve-bars button');
+    const curveCards = () => [...host.querySelectorAll('.deck-curve-cards button')].map(el => el.textContent);
+    await click(costs[0]);
+    assert(curveCards().join() === '2 × slot-low' && costs[1].disabled, 'zero mana excludes unknown costs and empty buckets are disabled');
+    await click(costs[7]);
+    assert(curveCards().sort().join() === '2 × earlier-page,2 × slot-high' && costs[7].querySelector('strong').textContent === '4',
+      '7+ lists the matching printings and counts their copies');
+    await click(costs[2]);
+    await click(host.querySelector('.deck-curve-cards button'));
+    assert(host.querySelector('#deck-preview-title').textContent === card.name, 'mana curve opens the matching card preview');
+    await cancelDialog();
+    await click(costs[2]);
+    assert(!curveCards().length, 'selecting the same cost closes its cards');
     for (const mode of [en['deck.listView'], en['deck.gridView']]) {
       await click([...host.querySelectorAll('.deck-display-controls button')].find(element => element.textContent.trim() === mode));
       assert([...host.querySelectorAll('[title]')].some(element => element.title.includes(storedLabel)), 'both deck card views show the stored slot, not collector number');

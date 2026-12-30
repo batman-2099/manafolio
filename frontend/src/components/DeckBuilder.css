@@ -62,6 +62,68 @@
   color: var(--text-strong);
 }
 
+.deck-curve h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  color: var(--text-strong);
+  margin: 0;
+}
+
+.deck-curve-bars {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: 100%;
+  height: 180px;
+}
+
+.deck-curve-bars button {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-strong);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.deck-curve-bars button:disabled {
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.deck-curve-bars button:enabled:hover,
+.deck-curve-bars button[aria-expanded="true"] {
+  background: var(--surface-1);
+  box-shadow: inset 0 0 0 2px var(--accent-blue);
+}
+
+.deck-curve-bars span {
+  width: 75%;
+  background: var(--accent-blue);
+  border-radius: 4px 4px 0 0;
+}
+
+.deck-curve-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.deck-curve-cards button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .deck-secondary-tools p {
   margin: var(--space-1) 0 0;
   color: var(--text-secondary);
