@@ -2346,6 +2346,25 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     </button>
                   )}
                 </section>
+                {deckSummary}
+                {/* Bar Chart: Mana Cost Curve */}
+                {manaCurveData.some(d => d.count > 0) && (
+                  <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <h3 style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <BarChart2 size={14} style={{ color: 'var(--accent-blue)' }} /> {t('deck.manaCurve')}
+                    </h3>
+                    <div style={{ width: '100%', height: '180px' }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={manaCurveData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }}>
+                          <XAxis dataKey="cost" stroke="var(--text-muted)" fontSize={10} tickLine={false} />
+                          <YAxis stroke="var(--text-muted)" fontSize={10} tickLine={false} />
+                          <Tooltip isAnimationActive={false} contentStyle={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-glass)', borderRadius: '4px', fontSize: 'var(--text-md)', color: 'var(--text-strong)' }} />
+                          <Bar isAnimationActive={false} dataKey="count" name={t('sharedDeck.cards')} fill="var(--accent-blue)" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
                 {/* Search & Quick Add to Deck */}
                 <div className="glass-panel">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -2574,35 +2593,8 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                     })
                   )}
                 </div>
-                {deckSummary}
                 <RelatedTokens cardIds={activeDeck.cards.map(card => card.id)} title={t('tokens.title')} inventoryType={activeDeck.inventory_type} commanderCardId={activeDeck.commander_card_id} disabled={hasUnsavedChanges || editorBusy || !!deckDraft} onChanged={deckId => { if (deckId === activeDeck.id) loadDeckDetails(deckId); fetchDecks(); }} />
               </div>
-
-              {/* Mana Curve */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', minWidth: 0 }}>
-                
-
-                {/* Bar Chart: Mana Cost Curve */}
-                {manaCurveData.some(d => d.count > 0) && (
-                  <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                    <h3 style={{ fontSize: 'var(--text-md)', color: 'var(--text-strong)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <BarChart2 size={14} style={{ color: 'var(--accent-blue)' }} /> {t('deck.manaCurve')}
-                    </h3>
-                    <div style={{ width: '100%', height: '180px' }}>
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={manaCurveData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }}>
-                          <XAxis dataKey="cost" stroke="var(--text-muted)" fontSize={10} tickLine={false} />
-                          <YAxis stroke="var(--text-muted)" fontSize={10} tickLine={false} />
-                          <Tooltip isAnimationActive={false} contentStyle={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-glass)', borderRadius: '4px', fontSize: 'var(--text-md)', color: 'var(--text-strong)' }} />
-                          <Bar isAnimationActive={false} dataKey="count" name={t('sharedDeck.cards')} fill="var(--accent-blue)" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                )}
-
-              </div>
-
             </div>
           </div>
         </div>

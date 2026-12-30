@@ -40,7 +40,7 @@ export async function runUiDeckRegressions() {
   let createFails = true;
   const searches = [];
   const response = (body, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body });
-  const card = { id: 'fixture', name: 'Fixture card', game: 'mtg', quantity: 2, owned_qty: 0, types: [], subtypes: [], set_name: 'Sample collector edition with an exceptionally long printing name', number: '01a' };
+  const card = { id: 'fixture', name: 'Fixture card', game: 'mtg', cmc: 2, quantity: 2, owned_qty: 0, types: [], subtypes: [], set_name: 'Sample collector edition with an exceptionally long printing name', number: '01a' };
   const printing = `${card.name} · ${card.set_name} #${card.number}`;
   const deck = { id: 7, name: 'Fixture deck', game: 'mtg', inventory_type: 'arena', format: 'Casual', target_size: 60, cards: [card], total_cards: 2 };
   const aiCard = { ...card, id: 'mtg-fixture', game: 'mtg', owned_qty: 1, available_qty: 1, locked_qty: 0, color_identity: [], color_identity_known: true };
@@ -315,10 +315,12 @@ export async function runUiDeckRegressions() {
     assert(cards && overview, `saved deck must load card editing and overview; notices: ${JSON.stringify(toasts)}`);
     const searchForm = host.querySelector('.deck-search-form');
     const tools = host.querySelector('#deck-tools-title');
-    assert(host.querySelector('.deck-editor-header').compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING
-      && tools.compareDocumentPosition(searchForm) & Node.DOCUMENT_POSITION_FOLLOWING
-      && searchForm.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING
-      && cards.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING, 'deck tools precede card search, editing and the overview');
+    const curve = [...host.querySelectorAll('h3')].find(heading => heading.textContent.trim() === en['deck.manaCurve']);
+    assert(curve && host.querySelector('.deck-editor-header').compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING
+      && tools.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING
+      && overview.compareDocumentPosition(curve) & Node.DOCUMENT_POSITION_FOLLOWING
+      && curve.compareDocumentPosition(searchForm) & Node.DOCUMENT_POSITION_FOLLOWING
+      && searchForm.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING, 'deck info and mana curve follow tools before card search and editing');
     assert(button('deck.drawSimulator').checkVisibility() && button('deck.share').checkVisibility()
       && host.querySelector('[title="' + en['deck.exportHint'] + '"]').checkVisibility(),
     'mobile deck actions must be visible without expanding a menu');
