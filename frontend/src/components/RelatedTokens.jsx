@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import CardImage from './CardImage';
 import Modal from './Modal';
-import AddToDeckSelect from './AddToDeckSelect';
 import { getSlotNumber } from '../utils/getSlotNumber';
 import { useT } from '../utils/i18n';
 import { langCode } from '../utils/languages';
@@ -149,7 +148,7 @@ export default function RelatedTokens({ cardIds = [], title, inventoryType = 'co
       {previewToken && (
         <TokenViewer token={tokens.find(token => token.id === previewToken.id) ?? previewToken}
           inventoryType={inventoryType} currentDeck={currentDeck} disabled={disabled} onClose={() => setPreviewToken(null)}
-          onChanged={deckId => { setAttempt(value => value + 1); onChanged?.(deckId); }} />
+          onChanged={() => { setAttempt(value => value + 1); onChanged?.(); }} />
       )}
     </section>
   );
@@ -192,45 +191,33 @@ function TokenViewer({ token, inventoryType, currentDeck, disabled, onClose, onC
     return () => controller.abort();
   }, [inventoryType, attempt, currentDeck?.container_id]);
 
-  async function add(kind, destination) {
+  async function addToContainer() {
     if (pending.current || disabled) return;
     pending.current = true;
     setBusy(true);
     setMessage('');
     setError('');
     try {
-      let quantity = 1;
-      let card = selected;
-      let reverseCard = null;
-      if (kind === 'container') {
-        const metadata = await fetch(`/api/cards/${encodeURIComponent(selected.id)}/printing?lang=${langCode(selected.language || 'English')}&game=mtg`);
-        const printing = await metadata.json();
-        if (!metadata.ok || !printing?.id || !isMtgToken(printing) || !printing.set_id) throw new Error(printing?.error || t('search.errAddCard'));
-        const choice = await requestReverse(printing, { inventoryType });
-        if (!choice) return;
-        card = printing;
-        reverseCard = choice.reverseCard;
-      }
-      const cardId = selected.id;
-      if (kind === 'deck') {
-        const response = await fetch(`/api/decks/${destination}`);
-        const deck = await response.json();
-        if (!response.ok) throw new Error(deck.error || t('inspector.errAddDeck'));
-        quantity += deck.cards.find(card => card.id === cardId)?.quantity || 0;
-      }
-      const response = await fetch(kind === 'deck' ? `/api/decks/${destination}/cards` : '/api/collection', {
+      const metadata = await fetch(`/api/cards/${encodeURIComponent(selected.id)}/printing?lang=${langCode(selected.language || 'English')}&game=mtg`);
+      const card = await metadata.json();
+      if (!metadata.ok || !card?.id || !isMtgToken(card) || !card.set_id) throw new Error(card?.error || t('search.errAddCard'));
+      const choice = await requestReverse(card, { inventoryType });
+      if (!choice) return;
+      const response = await fetch('/api/collection', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(kind === 'deck'
-          ? { card_id: cardId, quantity, ...(inventoryType === 'collection' && source ? { source_entry_id: source.entry_id } : {}) }
-          : { card_id: card.id, reverse_card_id: reverseCard?.id || null, quantity: 1, list_type: inventoryType, location_id: Number(destination), condition: 'Near Mint', printing: 'Normal', language: card.language || 'English' }),
+        body: JSON.stringify({
+          card_id: card.id, reverse_card_id: choice.reverseCard?.id || null, quantity: 1,
+          list_type: inventoryType, location_id: Number(containerId),
+          condition: 'Near Mint', printing: 'Normal', language: card.language || 'English',
+        }),
       });
       const saved = await response.json();
       if (!response.ok) throw new Error(saved.error || t('search.errAddCard'));
-      setMessage(kind === 'deck' ? t('inspector.addedToDeck') : saved.placement
+      setMessage(saved.placement
         ? t('search.addedToContainer', { name: token.name, location: saved.placement.label })
         : t('search.addedUnassigned', { name: token.name }));
-      onChanged(kind === 'deck' ? Number(destination) : null);
+      onChanged();
     } catch (failure) {
       setError(failure.message || t('search.errAddCard'));
     } finally {
@@ -271,29 +258,25 @@ function TokenViewer({ token, inventoryType, currentDeck, disabled, onClose, onC
             </div>
             <strong>{inventory}: {token.owned ? token.owned_qty : ownership(token, inventoryType, t)}</strong>
             {source && (
-              <>
-                <fieldset className="token-sources" disabled={busy || disabled}>
-                  <legend>{t(inventoryType === 'collection' ? 'token.source' : 'relatedTokens.selected')}</legend>
-                  {entries.map(entry => (
-                    <label key={entry.entry_id}>
-                      <input type="radio" name={titleId} checked={entry.entry_id === source.entry_id} onChange={() => {
-                        setSourceEntryId(entry.entry_id);
-                        setShowReference(false);
-                        setMessage('');
-                        setError('');
-                      }} />
-                      <span>
-                        <strong>{entry.quantity}× {printing(entry)}</strong>
-                        {' '}{t(entry.card_id === token.id ? 'relatedTokens.exact' : 'relatedTokens.nameOnly')}
-                        {inventoryType === 'collection' && <span>{locationLabel(entry, t)}</span>}
-                        {entry.other_face_name && <span>{t('relatedTokens.reverse')}: {entry.other_face_name}</span>}
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
-                <AddToDeckSelect inventoryType={inventoryType} defaultDeckId={currentDeck?.id} disabled={busy || disabled || comparing}
-                  placeholder={t('relatedTokens.chooseDeck')} confirmLabel={t('relatedTokens.addDeck')} onAdd={id => add('deck', id)} />
-              </>
+              <fieldset className="token-sources" disabled={busy || disabled}>
+                <legend>{t(inventoryType === 'collection' ? 'token.source' : 'relatedTokens.selected')}</legend>
+                {entries.map(entry => (
+                  <label key={entry.entry_id}>
+                    <input type="radio" name={titleId} checked={entry.entry_id === source.entry_id} onChange={() => {
+                      setSourceEntryId(entry.entry_id);
+                      setShowReference(false);
+                      setMessage('');
+                      setError('');
+                    }} />
+                    <span>
+                      <strong>{entry.quantity}× {printing(entry)}</strong>
+                      {' '}{t(entry.card_id === token.id ? 'relatedTokens.exact' : 'relatedTokens.nameOnly')}
+                      {inventoryType === 'collection' && <span>{locationLabel(entry, t)}</span>}
+                      {entry.other_face_name && <span>{t('relatedTokens.reverse')}: {entry.other_face_name}</span>}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
             )}
             {inventoryType !== 'arena' && !locationsError && (
               !locations ? <p role="status">{t('common.loading')}</p> : !locations.length ? <p role="status">{t('relatedTokens.noContainers')}</p> : (
@@ -303,8 +286,8 @@ function TokenViewer({ token, inventoryType, currentDeck, disabled, onClose, onC
                     <option value="">{t('relatedTokens.chooseContainer')}</option>
                     {locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}
                   </select>
-                  <button type="button" className="btn btn-secondary" disabled={disabled || busy || comparing || !containerId}
-                    onClick={() => add('container', containerId)}>{t('relatedTokens.addContainer')}</button>
+                  <button type="button" className="btn btn-primary" disabled={disabled || busy || comparing || !containerId}
+                    onClick={addToContainer}>{t('relatedTokens.addContainer')}</button>
                 </div>
               )
             )}

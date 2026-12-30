@@ -17,9 +17,7 @@ export async function runRelatedTokenRegressions() {
   const printing = { id: matched, name: 'Sample Goblin', game: 'mtg', subtypes: ['Token'], set_id: 'ttst', set_name: 'Sample token set', number: '2', language: 'English' };
   const reverse = { ...printing, id, name: 'Sample Soldier', number: '1', set_id: 'other' };
   let metadataFailure = false;
-  let deckQuantity = 2;
   let owned = true;
-  let reject = true;
   let release;
   const writes = [];
   const response = (body, ok = true) => ({ ok, json: async () => body });
@@ -35,13 +33,7 @@ export async function runRelatedTokenRegressions() {
         { id: matched, name: 'Sample Spirit', owned: false, locations: [], source_cards: [{ name: 'Sample angel' }] },
       ] });
     }
-    if (url === '/api/decks') return response([
-      { id: 7, name: 'Sample deck', inventory_type: 'collection' },
-      { id: 8, name: 'Digital deck', inventory_type: 'arena' },
-      { id: 10, name: 'In play', inventory_type: 'collection', checked_out: 1 },
-    ]);
     if (url.startsWith('/api/locations?')) return response([{ id: 9, name: 'Sample box' }, { id: 11, name: 'Locked', locked: 1 }]);
-    if (url === '/api/decks/7') return response({ cards: [{ id: matched, quantity: deckQuantity }] });
     if (url === `/api/cards/${matched}/printing?lang=en&game=mtg`) return metadataFailure ? response({ error: 'Sample metadata unavailable' }, false) : response(printing);
     if (url.startsWith('/api/search?')) {
       const set = new URL(url, location.origin).searchParams.get('set');
@@ -50,8 +42,6 @@ export async function runRelatedTokenRegressions() {
     if (options.method === 'POST') {
       const body = JSON.parse(options.body);
       writes.push(body);
-      if (reject) return response({ error: 'Sample rejection' }, false);
-      if (url === '/api/decks/7/cards') { deckQuantity = body.quantity; return response({}); }
       if (url === '/api/collection') return new Promise(resolve => { release = () => { owned = true; resolve(response({ placement: { label: 'Sample box' } })); }; });
     }
     throw new Error(`Unexpected request: ${url}`);
@@ -83,52 +73,39 @@ export async function runRelatedTokenRegressions() {
     assert(host.querySelectorAll('[aria-haspopup="dialog"]').length === 2, 'all restores both references');
     await render({ currentDeck: { id: 10, container_id: 11 } });
     await open();
-    assert([...host.querySelectorAll('dialog select')].every(select => !select.value), 'checked-out decks and locked containers are not preselected');
+    assert(!host.querySelector('dialog select').value, 'locked containers are not preselected');
     await act(async () => host.querySelector('dialog button').click());
     await render({ currentDeck: { id: 7, container_id: 9 } });
     await open();
     const destinations = [...host.querySelectorAll('dialog select')];
-    assert(destinations.map(select => select.value).join() === '7,9' && !writes.length, 'opening defaults to the active deck and linked container without saving');
+    assert(destinations.length === 1 && destinations[0].value === '9' && !writes.length, 'the linked container is the only destination and opening does not save');
     await select(destinations[0], '');
-    await select(destinations[1], '');
-    assert(destinations.every(select => !select.value), 'both defaults can be cleared');
+    assert(!destinations[0].value, 'container default can be cleared');
     await act(async () => host.querySelector('dialog button').click());
     await render({ compact: true });
     await open();
     assert([...host.querySelectorAll('dialog select')].every(select => !select.value), 'outside the deck editor no destinations are assumed');
-    const deckSelect = host.querySelector(`dialog select[aria-label="${en['relatedTokens.chooseDeck']}"]`);
+    const container = host.querySelector(`select[aria-label="${en['relatedTokens.chooseContainer']}"]`);
     const sources = host.querySelectorAll('dialog input[type="radio"]');
     const sourceLabel = sources[0].labels[0].textContent;
     assert(sources[0].checked && sourceLabel.includes(en['wizard.slot'].replace('{slot}', 7)) && sourceLabel.includes('Sample Soldier'), 'source identifies the slot and paired face');
     const art = () => host.querySelector('dialog img').getAttribute('src');
     await click(en['relatedTokens.reference']);
-    assert(art() === '/logo.svg?reference' && host.querySelector('dialog').textContent.includes('Haste') && deckSelect.disabled, 'comparing reference artwork and rules cannot submit another printing');
+    assert(art() === '/logo.svg?reference' && host.querySelector('dialog').textContent.includes('Haste') && container.disabled, 'comparing reference artwork and rules cannot submit another printing');
     await act(async () => sources[1].click());
     assert(art() === '/logo.svg?alternate' && host.querySelector('dialog').textContent.includes('ALT #01a'), 'source changes update the preview and printing');
     await act(async () => sources[0].click());
-    assert(art() === '/logo.svg?matched' && deckSelect.options.length === 2, 'only the compatible editable deck is offered');
-    await select(deckSelect, '7');
-    assert(!writes.length, 'choosing a deck does not add anything');
-    await click(en['relatedTokens.addDeck']);
-    assert(host.querySelector('[role="alert"]').textContent === 'Sample rejection', 'rejection remains visible without closing viewer');
-    assert(deckQuantity === 2, 'rejected addition preserves quantity');
-    reject = false;
-    await click(en['relatedTokens.addDeck']);
-    assert(deckQuantity === 3 && writes.at(-1).card_id === matched, 'adding uses matched printing and increments rather than overwrites');
-    assert(writes.at(-1).source_entry_id === 42, 'reverse printing pins the same physical source entry');
-    assert(!prompt(), 'deck additions do not create ownership or ask for a reverse');
-    assert(host.textContent.includes('3×') && host.textContent.includes('Sample box'), 'related reverse ownership shows shared quantity and location');
-    const container = host.querySelector(`select[aria-label="${en['relatedTokens.chooseContainer']}"]`);
+    assert(art() === '/logo.svg?matched' && host.textContent.includes('3×') && host.textContent.includes('Sample box'), 'matched reverse artwork shows shared quantity and location');
     metadataFailure = true;
     await select(container, '9');
     assert(container.options.length === 2 && !host.querySelector('[role="alert"]') && !prompt(), 'locked containers are excluded and selection alone does not start an addition');
     await click(en['relatedTokens.addContainer']);
-    assert(writes.length === 2 && host.querySelector('[role="alert"]').textContent === 'Sample metadata unavailable', 'metadata failure prevents ownership writes and allows retry');
+    assert(writes.length === 0 && host.querySelector('[role="alert"]').textContent === 'Sample metadata unavailable', 'metadata failure prevents ownership writes and allows retry');
     metadataFailure = false;
     await click(en['relatedTokens.addContainer']);
-    assert(prompt() && writes.length === 2 && container.disabled, 'container addition waits for the reverse decision before writing');
+    assert(prompt() && writes.length === 0 && container.disabled, 'container addition waits for the reverse decision before writing');
     await click(en['common.cancel'], prompt(), true);
-    assert(!prompt() && writes.length === 2 && !container.disabled, 'reverse cancellation preserves the viewer without adding inventory');
+    assert(!prompt() && writes.length === 0 && !container.disabled, 'reverse cancellation preserves the viewer without adding inventory');
     await click(en['relatedTokens.addContainer']);
     await act(async () => {
       const field = [...prompt().querySelectorAll('label')].find(label => label.textContent === en['collection.fSet']).control;
@@ -141,7 +118,7 @@ export async function runRelatedTokenRegressions() {
     await select(reverseSelect, id);
     await click(en['token.useReverse'], prompt(), true);
     await act(async () => [...host.querySelectorAll('dialog button')].find(button => button.textContent === en['relatedTokens.addContainer']).click());
-    assert(writes.length === 3, 'pending duplicate adds are blocked');
+    assert(writes.length === 1, 'pending duplicate adds are blocked');
     assert(writes.at(-1).location_id === 9 && writes.at(-1).list_type === 'collection', 'container addition uses selected physical destination');
     assert(writes.at(-1).card_id === matched && writes.at(-1).reverse_card_id === id, 'container addition uses real printing metadata and the chosen reverse');
     assert(host.querySelector('dialog button').disabled, 'pending save cannot dismiss viewer');
@@ -149,18 +126,19 @@ export async function runRelatedTokenRegressions() {
     assert(host.textContent.includes(en['relatedTokens.owned']), 'ownership refreshes after successful addition');
     await click(en['relatedTokens.addContainer']);
     await click(en['token.continueWithout'], prompt(), true);
-    assert(writes.length === 4 && writes.at(-1).reverse_card_id === null, 'explicit continuation creates a single unpaired copy');
+    assert(writes.length === 2 && writes.at(-1).reverse_card_id === null, 'explicit continuation creates a single unpaired copy');
     await act(async () => release());
     await act(async () => host.querySelector('dialog button').click());
     await render({ inventoryType: 'graveyard' });
     assert(host.textContent.includes(en['relatedTokens.archived']) && !host.textContent.includes('Sample box'), 'archived tokens are not labeled or located as physical inventory');
     await render({ inventoryType: 'arena' });
     await open();
-    assert(!host.querySelector(`dialog select[aria-label="${en['relatedTokens.chooseContainer']}"]`) && !host.textContent.includes('Sample box')
-      && host.querySelector('dialog').textContent.includes('Digital deck'), 'Arena offers its own decks without physical containers or locations');
-    await render({ inventoryType: 'arena', disabled: true });
+    assert(!host.querySelector('dialog select') && !host.textContent.includes('Sample box'), 'Arena has no destinations or physical locations');
+    await act(async () => host.querySelector('dialog button').click());
+    await render({ disabled: true });
+    await open();
     assert(host.querySelector('dialog select').disabled, 'unsaved deck guard disables additions');
-    return { passed: ['error recovery', 'matched-printing increment', 'deck prompt exclusion', 'metadata retry', 'reverse cancellation', 'cross-set reverse pairing', 'explicit unpaired continuation', 'pending duplicate guard', 'container destination and ownership refresh', 'Arena isolation', 'unsaved deck guard'] };
+    return { passed: ['error recovery', 'container-only destination', 'metadata retry', 'reverse cancellation', 'cross-set reverse pairing', 'explicit unpaired continuation', 'pending duplicate guard', 'container destination and ownership refresh', 'Arena isolation', 'unsaved deck guard'] };
   } finally {
     await act(async () => root.unmount());
     host.remove();

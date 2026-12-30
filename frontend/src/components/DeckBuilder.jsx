@@ -2618,10 +2618,7 @@ function DeckBuilder({ showToast, navigationGuardRef, onOpenAiSettings, initialD
                 <RelatedTokens key={activeDeck.id} currentDeck={activeDeck} headingRef={tokenHeading} onCountChange={setTokenCount}
                   cardIds={activeDeck.cards.map(card => card.id)} title={t('tokens.title')} inventoryType={activeDeck.inventory_type}
                   commanderCardId={activeDeck.commander_card_id} disabled={hasUnsavedChanges || editorBusy || !!deckDraft}
-                  onChanged={deckId => {
-                    if (deckId === activeDeck.id) loadDeckDetails(deckId, 'inspector.addedToDeck');
-                    fetchDecks();
-                  }} />
+                  onChanged={fetchDecks} />
               </div>
             </div>
           </div>
