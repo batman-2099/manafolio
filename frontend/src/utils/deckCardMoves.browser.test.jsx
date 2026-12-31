@@ -43,6 +43,7 @@ export async function runDeckCardMoveRegressions() {
   let generationCards = [{ card_id: card.id, quantity: 1 }, { card_id: second.id, quantity: 1 }];
   let renderKey = 0;
   let savedAi = 0;
+  let suggestion;
   const guard = { current: null };
   const response = (body, status = 200) => ({ ok: status < 400, status, json: async () => structuredClone(body) });
   window.fetch = async (url, options = {}) => {
@@ -81,7 +82,11 @@ export async function runDeckCardMoveRegressions() {
     if (url === '/api/sets' || url === '/api/sets?game=mtg' || String(url).startsWith('/api/collection?')) return response([]);
     if (url === '/api/ai-decks/account') return response({ connected: true });
     if (String(url).startsWith('/api/ai-decks/inventory?')) return response({ cards: [card, second] });
-    if (url === '/api/ai-decks/suggest') return new Response(JSON.stringify({ type: 'complete', data: { message: 'Fixture suggestion', draft: { name: 'Improved fixture', description: '', strategy: 'Use both printings together.', commander_card_id: null, cards: generationCards } } }) + '\n', { headers: { 'content-type': 'application/x-ndjson' } });
+    if (url === '/api/ai-decks/suggest') {
+      suggestion = JSON.parse(options.body);
+      const draft = suggestion.prompt === 'What should I change?' ? null : { name: 'Improved fixture', description: '', strategy: 'Use both printings together.', commander_card_id: null, cards: generationCards };
+      return new Response(JSON.stringify({ type: 'complete', data: { message: 'Use both printings.', draft } }) + '\n', { headers: { 'content-type': 'application/x-ndjson' } });
+    }
     throw new Error(`Unexpected movement fixture request: ${url}`);
   };
   const button = (key, scope = host) => [...scope.querySelectorAll('button')].find(element => element.textContent.trim() === en[key] || element.getAttribute('aria-label') === en[key]);
@@ -207,7 +212,13 @@ export async function runDeckCardMoveRegressions() {
     assert(host.textContent.includes(second.name) && !host.textContent.includes(card.name), 'retry opens the restored composition');
 
     await click(button('aiDeck.improve'));
-    await act(async () => host.querySelector('#ai-conversation-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await change(host.querySelector('#ai-prompt'), 'What should I change?');
+    await click(button('aiDeck.send'));
+    assert(host.textContent.includes(en['aiDeck.noPreview']) && !button('aiDeck.saveCurrent'), 'advice alone cannot overwrite a deck');
+    await click(button('aiDeck.generatePreview'));
+    assert(suggestion.source_deck_id === 7 && suggestion.messages[1].content === 'Use both printings.', 'preview request retains the original deck and the advice');
+    await click(button('aiDeck.preview'));
+    assert(document.activeElement.textContent === en['aiDeck.draftTitle'] && button('aiDeck.saveNew') && host.querySelector('#ai-name').value === 'Improved fixture', 'preview focuses the editable draft and offers a separate copy');
     detailFailure = true;
     const beforeReplace = requests.length;
     await click(button('aiDeck.saveCurrent'));

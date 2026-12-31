@@ -75,6 +75,7 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
   const [generationLog, setGenerationLog] = useState([]);
   const logContainer = useRef(null);
   const conversationContainer = useRef(null);
+  const draftHeading = useRef(null);
   const followLog = useRef(true);
   const logId = useRef(0);
   const timeFormat = useMemo(() => new Intl.DateTimeFormat(locale, { timeStyle: 'medium' }), [locale]);
@@ -225,7 +226,10 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
   const invalidCards = draft?.cards.some(card => !Number.isInteger(card.quantity) || card.quantity < 1 || card.quantity > (cardById.get(String(card.card_id))?.available_qty || 0));
   const saveDisabled = !!busy || inventoryLoading || !!inventoryError || !draft || !draft.name.trim() || draft.cards.length === 0 || total !== Number(targetSize) || invalidCards || (isCommander && !draft.commander_card_id);
   const conversationFull = messages.length >= 40;
-  const needsMessage = messages.length > 0 || !!draft;
+  const canRequestPreview = sourceDeck && !draft;
+  const followUp = !!draft || messages.length > 0;
+  const needsMessage = followUp && !canRequestPreview;
+  const sendLabel = prompt.trim() || needsMessage ? 'aiDeck.send' : canRequestPreview ? 'aiDeck.generatePreview' : 'aiDeck.generate';
   const powerLevelName = t(`aiDeckPowerLevel.${powerLevel}.name`);
 
   const restartConversation = () => { setMessages([]); setError(''); setGenerationLog([]); };
@@ -575,16 +579,25 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
                 ))}
               </div>
               <p style={{ color: 'var(--text-secondary)' }}>{t('aiDeck.messageCount', { count: messages.length })}</p>
-              <button type="button" className="btn btn-secondary" onClick={restartConversation}>{t('aiDeck.restartConversation')}</button>
+              {canRequestPreview && <p role="status">{t('aiDeck.noPreview')}</p>}
+              <div style={rowStyle}>
+                {draft && (
+                  <button type="button" className="btn btn-primary" onClick={() => {
+                    draftHeading.current.focus({ preventScroll: true });
+                    draftHeading.current.scrollIntoView({ block: 'start' });
+                  }}>{t('aiDeck.preview')}</button>
+                )}
+                <button type="button" className="btn btn-secondary" onClick={restartConversation}>{t('aiDeck.restartConversation')}</button>
+              </div>
             </>}
             {conversationFull && <p role="status">{t('aiDeck.conversationFull')}</p>}
           <div className="form-group" style={{ marginTop: '0.75rem' }}>
-            <label htmlFor="ai-prompt">{t(needsMessage ? 'aiDeck.followUp' : sourceDeck ? 'aiDeck.improvePrompt' : 'aiDeck.prompt')}</label>
-            <textarea id="ai-prompt" className="input-control" rows={3} maxLength={4000} required={needsMessage} aria-describedby="ai-conversation-hint ai-prompt-limit" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={t(needsMessage ? 'aiDeck.followUpPlaceholder' : sourceDeck ? 'aiDeck.improvePromptPlaceholder' : 'aiDeck.promptPlaceholder')} />
+            <label htmlFor="ai-prompt">{t(followUp ? 'aiDeck.followUp' : sourceDeck ? 'aiDeck.improvePrompt' : 'aiDeck.prompt')}</label>
+            <textarea id="ai-prompt" className="input-control" rows={3} maxLength={4000} required={needsMessage} aria-describedby="ai-conversation-hint ai-prompt-limit" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={t(followUp ? 'aiDeck.followUpPlaceholder' : sourceDeck ? 'aiDeck.improvePromptPlaceholder' : 'aiDeck.promptPlaceholder')} />
             <p id="ai-prompt-limit" style={{ color: 'var(--text-secondary)' }}>{t('aiDeck.promptLimit')} ({prompt.length}/4000)</p>
           </div>
           <button className="btn btn-primary" type="submit" aria-busy={busy === 'generate'} disabled={!!busy || !account?.connected || inventoryLoading || !!inventoryError || conversationFull || (needsMessage && !prompt.trim())}>
-            {busy === 'generate' ? <LoaderCircle size={16} className="spin-animation ai-waiting-icon" aria-hidden="true" /> : <Sparkles size={16} aria-hidden="true" />} {t(busy === 'generate' ? 'aiDeck.generating' : needsMessage || prompt.trim() ? 'aiDeck.send' : 'aiDeck.generate')}
+            {busy === 'generate' ? <LoaderCircle size={16} className="spin-animation ai-waiting-icon" aria-hidden="true" /> : <Sparkles size={16} aria-hidden="true" />} {t(busy === 'generate' ? 'aiDeck.generating' : sendLabel)}
           </button>
           </section>
         </fieldset>
@@ -592,22 +605,19 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
       {draft && (
         <form className="glass-panel" onSubmit={save}>
           <fieldset disabled={!!busy} style={fieldsetStyle}>
-            <h3>{t('aiDeck.draftTitle')}</h3>
+            <h3 ref={draftHeading} tabIndex={-1} style={{ scrollMarginTop: '5rem' }}>{t('aiDeck.draftTitle')}</h3>
             <p>{t(sourceDeck ? 'aiDeck.improveDraftHint' : 'aiDeck.draftHint')}</p>
+            <div style={rowStyle}>
+              {sourceDeck && (
+                <button type="submit" value="replace" className="btn btn-primary" disabled={saveDisabled}>
+                  {t(busy === 'save' ? 'aiDeck.saving' : 'aiDeck.saveCurrent')}
+                </button>
+              )}
+              <button type="submit" value="new" className={sourceDeck ? 'btn btn-secondary' : 'btn btn-primary'} disabled={saveDisabled}>
+                {t(busy === 'save' ? 'aiDeck.saving' : sourceDeck ? 'aiDeck.saveNew' : 'aiDeck.save')}
+              </button>
+            </div>
             {(draft.warnings || []).length > 0 && <ul>{draft.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
-            <div className="form-group">
-              <label htmlFor="ai-name">{t('deck.deckName')}</label>
-              <input id="ai-name" className="input-control" required maxLength={120} value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} />
-            </div>
-            <div className="form-group">
-              <label htmlFor="ai-description">{t('deck.descriptionOptional')}</label>
-              <textarea id="ai-description" className="input-control" rows={3} maxLength={4000} value={draft.description} onChange={event => setDraft(current => ({ ...current, description: event.target.value }))} />
-            </div>
-            <div className="form-group">
-              <label htmlFor="ai-strategy">{t('aiDeck.strategy')}</label>
-              <textarea id="ai-strategy" className="input-control" rows={8} maxLength={8000} aria-describedby="ai-strategy-hint" style={{ fontSize: '1rem', resize: 'vertical' }} value={draft.strategy} onChange={event => setDraft(current => ({ ...current, strategy: event.target.value }))} />
-              <p id="ai-strategy-hint" style={{ color: 'var(--text-secondary)' }}>{t(sourceDeck ? 'aiDeck.improveStrategyHint' : 'aiDeck.strategyHint')}</p>
-            </div>
             {isCommander && (
               <div className="form-group">
                 <label htmlFor="ai-commander">{t('deck.commander')}</label>
@@ -642,17 +652,20 @@ export default function AiDeckBuilder({ sourceDeck = null, onClose, onSaved, onP
                 );
               })}
             </div>
-            <RelatedTokens cardIds={draft.cards.map(card => card.card_id)} title={t('tokens.title')} inventoryType={inventoryType} commanderCardId={isCommander ? draft.commander_card_id : undefined} />
-            <div style={{ ...rowStyle, marginTop: '1rem' }}>
-              {sourceDeck && (
-                <button type="submit" value="replace" className="btn btn-primary" disabled={saveDisabled}>
-                  {t(busy === 'save' ? 'aiDeck.saving' : 'aiDeck.saveCurrent')}
-                </button>
-              )}
-              <button type="submit" value="new" className={sourceDeck ? 'btn btn-secondary' : 'btn btn-primary'} disabled={saveDisabled}>
-                {t(busy === 'save' ? 'aiDeck.saving' : sourceDeck ? 'aiDeck.saveNew' : 'aiDeck.save')}
-              </button>
+            <div className="form-group">
+              <label htmlFor="ai-name">{t('deck.deckName')}</label>
+              <input id="ai-name" className="input-control" required maxLength={120} value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))} />
             </div>
+            <div className="form-group">
+              <label htmlFor="ai-description">{t('deck.descriptionOptional')}</label>
+              <textarea id="ai-description" className="input-control" rows={3} maxLength={4000} value={draft.description} onChange={event => setDraft(current => ({ ...current, description: event.target.value }))} />
+            </div>
+            <div className="form-group">
+              <label htmlFor="ai-strategy">{t('aiDeck.strategy')}</label>
+              <textarea id="ai-strategy" className="input-control" rows={8} maxLength={8000} aria-describedby="ai-strategy-hint" style={{ fontSize: '1rem', resize: 'vertical' }} value={draft.strategy} onChange={event => setDraft(current => ({ ...current, strategy: event.target.value }))} />
+              <p id="ai-strategy-hint" style={{ color: 'var(--text-secondary)' }}>{t(sourceDeck ? 'aiDeck.improveStrategyHint' : 'aiDeck.strategyHint')}</p>
+            </div>
+            <RelatedTokens cardIds={draft.cards.map(card => card.card_id)} title={t('tokens.title')} inventoryType={inventoryType} commanderCardId={isCommander ? draft.commander_card_id : undefined} />
           </fieldset>
         </form>
       )}

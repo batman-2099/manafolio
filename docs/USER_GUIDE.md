@@ -1183,7 +1183,8 @@ If no eligible cards match, adjust filters or ask questions without generating a
 1. Open the saved deck and save all local edits.
 2. Select **Improve with AI**.
 3. Choose a **Play style**, optionally a **Color theme** (or keep **Any**), and a **Target power level**, then ask for advice or describe changes. Inventory, format, and target size stay fixed for this workflow. AI improvement is available for Physical and Arena decks, not Graveyard decks.
-4. Review/edit the returned draft and choose:
+4. If the AI replies with advice only, answer any questions or leave the message blank and choose **Generate deck preview**. This requests a complete draft using the conversation. Advice alone cannot be saved as a deck.
+5. Select **Preview deck** to review the returned cards, edit the draft and choose:
    - **Save Deck** to replace the original's name, description, cards, and commander while retaining its identity, results, and settings. Composition changes are recorded in **Deck history** so you can compare or restore the previous list; failed saves leave both the deck and history unchanged. The reviewed strategy is appended to existing Notes without overwriting them; an identical strategy already at the end is not repeated.
    - **Save as New Deck** to keep the original and create a separate unchecked-out deck with the reviewed strategy in its Notes.
 
